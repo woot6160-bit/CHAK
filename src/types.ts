@@ -77,7 +77,7 @@ export interface NotificationItem {
   id: string;
   title: string;
   message: string;
-  type: 'info' | 'success' | 'warning' | 'update';
+  type: 'info' | 'success' | 'warning' | 'update' | 'error';
   timestamp: number;
   read: boolean;
 }

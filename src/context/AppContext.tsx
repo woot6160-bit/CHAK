@@ -55,7 +55,6 @@ interface AppContextType {
   attendanceRecords: AttendanceRecord[];
   assignments: ArtAssignment[];
   grades: SubmissionGrade[];
-  notifications: NotificationItem[];
   isOnline: boolean;
   isSyncing: boolean;
   selectedSchoolId: string;
@@ -104,8 +103,15 @@ interface AppContextType {
   batchSaveExamRecords: (records: (Omit<ExamRecord, 'id'> & { id?: string })[]) => Promise<void>;
 
   // Notifications
-  addNotification: (title: string, message: string, type?: 'info' | 'success' | 'warning' | 'update') => void;
+  notifications: NotificationItem[];
+  isNotificationModalOpen: boolean;
+  setIsNotificationModalOpen: (open: boolean) => void;
+  openNotificationModal: () => void;
+  closeNotificationModal: () => void;
+  addNotification: (title: string, message: string, type?: 'info' | 'success' | 'warning' | 'update' | 'error') => void;
   markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
+  deleteNotification: (id: string) => void;
   clearNotifications: () => void;
 }
 
@@ -155,7 +161,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved ? JSON.parse(saved) : [];
   });
 
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_notifications`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [isNotificationModalOpen, setIsNotificationModalOpen] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
@@ -234,6 +248,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_exams`, JSON.stringify(examRecords));
   }, [examRecords]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_notifications`, JSON.stringify(notifications));
+  }, [notifications]);
 
   // Real-time Firestore Listeners
   useEffect(() => {
@@ -336,7 +354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  const addNotification = (title: string, message: string, type: 'info' | 'success' | 'warning' | 'update' = 'info') => {
+  const addNotification = (title: string, message: string, type: 'info' | 'success' | 'warning' | 'update' | 'error' = 'info') => {
     const newItem: NotificationItem = {
       id: 'notif-' + Date.now() + '-' + Math.random().toString(36).substring(2, 5),
       title,
@@ -345,15 +363,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       timestamp: Date.now(),
       read: false
     };
-    setNotifications(prev => [newItem, ...prev.slice(0, 19)]);
+    setNotifications(prev => [newItem, ...prev.slice(0, 49)]);
   };
 
   const markNotificationRead = (id: string) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
   };
 
+  const markAllNotificationsRead = () => {
+    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+  };
+
+  const deleteNotification = (id: string) => {
+    setNotifications(prev => prev.filter(n => n.id !== id));
+  };
+
   const clearNotifications = () => {
     setNotifications([]);
+  };
+
+  const openNotificationModal = () => {
+    setIsNotificationModalOpen(true);
+  };
+
+  const closeNotificationModal = () => {
+    setIsNotificationModalOpen(false);
   };
 
   // Actions
@@ -769,6 +803,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         grades,
         examRecords,
         notifications,
+        isNotificationModalOpen,
+        setIsNotificationModalOpen,
+        openNotificationModal,
+        closeNotificationModal,
         isOnline,
         isSyncing,
         selectedSchoolId,
@@ -802,6 +840,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         batchSaveExamRecords,
         addNotification,
         markNotificationRead,
+        markAllNotificationsRead,
+        deleteNotification,
         clearNotifications
       }}
     >

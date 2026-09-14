@@ -8,6 +8,8 @@ import { SummaryTab } from './components/SummaryTab';
 import { ReportsTab } from './components/ReportsTab';
 import { HistoryTab } from './components/HistoryTab';
 import { ManageTab } from './components/ManageTab';
+import { ToastContainer } from './components/ToastContainer';
+import { NotificationDrawer } from './components/NotificationDrawer';
 
 export function AppContent() {
   const [activeTab, setActiveTab] = useState<string>('attendance');
@@ -31,6 +33,9 @@ export function AppContent() {
         <div className="absolute top-1/3 -right-20 w-[280px] h-[280px] rounded-full border border-[#d4af37]/10 pointer-events-none" />
       </div>
 
+      {/* Floating Live Toast Notifications */}
+      <ToastContainer />
+
       {/* Main Top Header */}
       <Header activeTab={activeTab} setActiveTab={setActiveTab} />
 
@@ -46,6 +51,9 @@ export function AppContent() {
 
       {/* Mobile Sticky Bottom Navigation */}
       <BottomNav activeTab={activeTab} setActiveTab={setActiveTab} />
+
+      {/* Global Notification Drawer */}
+      <NotificationDrawer />
     </div>
   );
 }

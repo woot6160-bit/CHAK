@@ -148,11 +148,20 @@
   100% { transform: translateX(100%); }
 }
 
-/* Print Friendly Styles for A4 Portrait */
+/* Print Friendly Styles for A4 Paper */
 @media print {
-  body {
+  @page {
+    size: auto;
+    margin: 8mm 10mm;
+  }
+  html, body {
     background: #ffffff !important;
-    color: #000000 !important;
+    background-image: none !important;
+    color: #111827 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   .no-print {
     display: none !important;
@@ -161,14 +170,24 @@
     display: block !important;
   }
   .print-a4-page {
-    width: 210mm;
-    min-height: 297mm;
-    padding: 15mm;
-    margin: 0 auto;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: auto !important;
+    padding: 0 !important;
+    margin: 0 auto !important;
     background: #ffffff !important;
-    color: #111111 !important;
+    color: #111827 !important;
     box-shadow: none !important;
     border: none !important;
+  }
+  table {
+    border-collapse: collapse !important;
+    width: 100% !important;
+  }
+  th, td {
+    border-color: #9ca3af !important;
+  }
+  .page-break {
     page-break-after: always;
   }
 }

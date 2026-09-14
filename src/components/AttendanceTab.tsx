@@ -2,6 +2,13 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { AttendanceRecord } from '../types';
 import { StatusModal } from './StatusModal';
+import { AttendanceCelebrationModal } from './AttendanceCelebrationModal';
+import {
+  playSuccessChime,
+  playCheckTick,
+  triggerSaveConfetti,
+  triggerGrandCelebration
+} from '../utils/soundEffects';
 import {
   Calendar,
   Search,
@@ -14,26 +21,38 @@ import {
   Users,
   X,
   ChevronDown,
-  Check
+  Check,
+  Sparkles,
+  Award
 } from 'lucide-react';
-import confetti from 'canvas-confetti';
 
 export const AttendanceTab: React.FC = () => {
   const {
     students,
     statuses,
     attendanceRecords,
+    classRooms,
     selectedSchoolId,
     selectedClassId,
     selectedDate,
     setSelectedDate,
     recordAttendance,
     batchRecordAttendance,
-    updateStudent
+    updateStudent,
+    addNotification
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [showStatusModal, setShowStatusModal] = useState(false);
+  const [showCelebrationModal, setShowCelebrationModal] = useState(false);
+  const [celebrationMode, setCelebrationMode] = useState<'manual_save' | 'all_complete'>('manual_save');
+  const [justUpdatedStudentId, setJustUpdatedStudentId] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Current classroom details
+  const currentClass = useMemo(() => {
+    return classRooms.find(c => c.id === selectedClassId);
+  }, [classRooms, selectedClassId]);
 
   // Filter students for current classroom
   const currentClassStudents = useMemo(() => {
@@ -88,12 +107,29 @@ export const AttendanceTab: React.FC = () => {
     };
   }, [statuses, currentClassStudents, dateAttendanceMap]);
 
+  // Status breakdown array for celebration modal
+  const statusBreakdown = useMemo(() => {
+    return statuses.map(st => ({
+      code: st.code,
+      label: st.label,
+      count: attendanceStats.stats[st.code] || 0,
+      color: st.color
+    }));
+  }, [statuses, attendanceStats]);
+
   // Handle single attendance check
   const handleSetStatus = async (studentId: string, statusCode: string) => {
     const student = students.find(s => s.id === studentId);
     if (student?.isLocked) {
       return; // Locked students cannot be changed without unlocking
     }
+
+    // Interactive sound & highlight effect
+    playCheckTick();
+    setJustUpdatedStudentId(studentId);
+    setTimeout(() => {
+      setJustUpdatedStudentId(prev => (prev === studentId ? null : prev));
+    }, 1200);
 
     const now = new Date();
     const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -107,6 +143,17 @@ export const AttendanceTab: React.FC = () => {
       checkInTime: timeStr,
       timestamp: Date.now()
     });
+
+    // Check if this action completed the entire classroom
+    const existingRec = dateAttendanceMap.get(studentId);
+    const wasAlreadyChecked = !!(existingRec && existingRec.status);
+    const newCheckedCount = wasAlreadyChecked ? attendanceStats.checked : attendanceStats.checked + 1;
+
+    if (newCheckedCount === currentClassStudents.length && currentClassStudents.length > 0) {
+      setCelebrationMode('all_complete');
+      setShowCelebrationModal(true);
+      triggerGrandCelebration();
+    }
   };
 
   // Quick mark all present or other status
@@ -142,13 +189,56 @@ export const AttendanceTab: React.FC = () => {
 
     await batchRecordAttendance(recordsToSave);
 
-    if (statusCode === 'มา') {
-      confetti({
-        particleCount: 60,
-        spread: 70,
-        origin: { y: 0.8 },
-        colors: ['#10b981', '#d4af37', '#f3d375', '#ffffff']
+    // Trigger grand celebration effect
+    setCelebrationMode('all_complete');
+    setShowCelebrationModal(true);
+    triggerGrandCelebration();
+  };
+
+  // Explicit Save Attendance Handler with Celebration Effects
+  const handleSaveAttendance = async () => {
+    setIsSaving(true);
+    try {
+      playSuccessChime();
+      triggerSaveConfetti();
+
+      // Ensure all current entries have verified records
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+      const recordsToConfirm: Omit<AttendanceRecord, 'id'>[] = [];
+      currentClassStudents.forEach(st => {
+        const existing = dateAttendanceMap.get(st.id);
+        if (existing) {
+          recordsToConfirm.push({
+            date: selectedDate,
+            schoolId: selectedSchoolId,
+            classId: selectedClassId,
+            studentId: st.id,
+            status: existing.status,
+            checkInTime: existing.checkInTime || timeStr,
+            timestamp: Date.now()
+          });
+        }
       });
+
+      if (recordsToConfirm.length > 0) {
+        await batchRecordAttendance(recordsToConfirm);
+      }
+
+      setCelebrationMode('manual_save');
+      setShowCelebrationModal(true);
+      triggerGrandCelebration();
+
+      addNotification(
+        'บันทึกการเช็กชื่อสำเร็จ',
+        `บันทึกข้อมูลวันที่ ${selectedDate} ห้อง ${currentClass?.name || ''} เรียบร้อยแล้ว (เช็กแล้ว ${attendanceStats.checked}/${attendanceStats.total} คน)`,
+        'success'
+      );
+    } catch (e) {
+      console.error('Save attendance error:', e);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -188,8 +278,22 @@ export const AttendanceTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Quick Mark All Bar & Manage Statuses Button */}
+          {/* Quick Mark All Bar & Primary Save & Manage Statuses Button */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Primary Save Attendance Button */}
+            <button
+              type="button"
+              onClick={handleSaveAttendance}
+              disabled={isSaving || currentClassStudents.length === 0}
+              className="px-4 py-2 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] hover:brightness-110 text-[#02140d] text-xs sm:text-sm font-black rounded-xl shadow-lg shadow-[#d4af37]/30 transition-all flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+              title="บันทึกและยืนยันการเช็กชื่อของวันนี้"
+            >
+              <Sparkles className="w-4 h-4 text-[#02140d] animate-spin" style={{ animationDuration: '6s' }} />
+              <span>{isSaving ? 'กำลังบันทึก...' : 'บันทึกการเช็กชื่อ'}</span>
+            </button>
+
+            <span className="text-xs text-[#d4af37] font-bold mx-1 hidden sm:inline">|</span>
+
             <span className="text-xs text-[#d4af37] font-bold mr-1 flex items-center gap-1">
               <Zap className="w-3.5 h-3.5 text-[#d4af37]" /> เช็กทั้งห้อง:
             </span>
@@ -223,6 +327,36 @@ export const AttendanceTab: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* 100% Checked Achievement Banner */}
+        {attendanceStats.checked === attendanceStats.total && attendanceStats.total > 0 && (
+          <div className="mt-3.5 p-3 sm:p-3.5 rounded-2xl bg-gradient-to-r from-[#042d1c] via-[#08482d] to-[#042d1c] border-2 border-[#10b981]/70 shadow-[0_0_25px_rgba(16,185,129,0.3)] flex flex-wrap items-center justify-between gap-3 animate-in fade-in slide-in-from-top-2 duration-300">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[#10b981]/25 border border-[#10b981]/60 flex items-center justify-center text-[#10b981] shadow-inner shrink-0">
+                <Award className="w-6 h-6 text-[#f3d375] animate-bounce" />
+              </div>
+              <div>
+                <h4 className="text-xs sm:text-sm font-black text-white flex items-center gap-2 flex-wrap">
+                  <span>🎉 เช็กชื่อครบ 100% ทั้งห้องเรียนแล้ว!</span>
+                  <span className="text-[11px] font-bold text-[#f3d375] bg-[#d4af37]/25 px-2 py-0.5 rounded-lg border border-[#d4af37]/40">
+                    {attendanceStats.checked}/{attendanceStats.total} คน
+                  </span>
+                </h4>
+                <p className="text-[11px] text-emerald-200/90 mt-0.5">
+                  ยอดเยี่ยมมาก! บันทึกข้อมูลเรียบร้อย ข้อมูลพร้อมแสดงผลในรายงานสรุป
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveAttendance}
+              className="px-3.5 py-1.5 bg-gradient-to-r from-[#d4af37] to-[#f3d375] text-[#02140d] font-black text-xs rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer hover:brightness-110 active:scale-95 shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>บันทึก & แสดงเอฟเฟคอีกครั้ง</span>
+            </button>
+          </div>
+        )}
 
         {/* Live Attendance Stats Pills */}
         <div className="mt-4 pt-3.5 border-t border-[#d4af37]/20 flex flex-wrap items-center gap-2 text-xs">
@@ -297,12 +431,15 @@ export const AttendanceTab: React.FC = () => {
               const currentStatus = record?.status;
               const isLocked = !!student.isLocked;
               const activeStatusObj = statuses.find(s => s.code === currentStatus);
+              const isJustUpdated = justUpdatedStudentId === student.id;
 
               return (
                 <div
                   key={student.id}
-                  className={`p-3 sm:px-5 sm:py-3.5 transition-all flex flex-col sm:grid sm:grid-cols-12 items-stretch sm:items-center gap-3 sm:gap-4 ${
-                    isLocked
+                  className={`p-3 sm:px-5 sm:py-3.5 transition-all duration-300 flex flex-col sm:grid sm:grid-cols-12 items-stretch sm:items-center gap-3 sm:gap-4 ${
+                    isJustUpdated
+                      ? 'bg-[#08482d] ring-2 ring-[#d4af37] shadow-[0_0_20px_rgba(212,175,55,0.4)] scale-[1.008]'
+                      : isLocked
                       ? 'bg-[#06241a]/90'
                       : 'hover:bg-[#052b1f]/60 bg-transparent'
                   }`}
@@ -425,6 +562,34 @@ export const AttendanceTab: React.FC = () => {
       <StatusModal
         isOpen={showStatusModal}
         onClose={() => setShowStatusModal(false)}
+      />
+
+      {/* Floating Quick Save Button on scroll */}
+      {attendanceStats.checked > 0 && (
+        <div className="fixed bottom-20 sm:bottom-6 right-4 sm:right-8 z-40 animate-in fade-in slide-in-from-bottom-3 duration-300">
+          <button
+            type="button"
+            onClick={handleSaveAttendance}
+            disabled={isSaving}
+            className="px-4 py-2.5 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02140d] font-black text-xs sm:text-sm rounded-2xl shadow-[0_10px_25px_rgba(212,175,55,0.45)] hover:brightness-110 flex items-center gap-2 cursor-pointer active:scale-90 border border-white/40 backdrop-blur-md transition-all"
+            title="บันทึกและแสดงเอฟเฟค"
+          >
+            <Sparkles className="w-4 h-4 text-[#02140d] animate-pulse" />
+            <span>บันทึก ({attendanceStats.checked}/{attendanceStats.total})</span>
+          </button>
+        </div>
+      )}
+
+      {/* Attendance Celebration Modal with Confetti and Sound Effects */}
+      <AttendanceCelebrationModal
+        isOpen={showCelebrationModal}
+        onClose={() => setShowCelebrationModal(false)}
+        dateStr={selectedDate}
+        classNameStr={currentClass?.name || 'ห้องเรียน'}
+        totalStudents={attendanceStats.total}
+        checkedStudents={attendanceStats.checked}
+        statusBreakdown={statusBreakdown}
+        mode={celebrationMode}
       />
     </div>
   );

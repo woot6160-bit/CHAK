@@ -28,11 +28,17 @@ import {
   Calendar,
   ExternalLink,
   ChevronRight,
-  UserCheck
+  UserCheck,
+  School as SchoolIcon,
+  Bell,
+  Maximize2,
+  Minimize2
 } from 'lucide-react';
+import { playSuccessChime, triggerSaveConfetti } from '../utils/soundEffects';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { NotificationDrawer } from './NotificationDrawer';
 
 interface GradeSummaryModalProps {
   isOpen: boolean;
@@ -52,36 +58,55 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
     classRooms,
     saveExamRecord,
     batchSaveExamRecords,
-    addNotification
+    addNotification,
+    openNotificationModal
   } = useApp();
 
   // Local active class selection inside modal (defaults to selectedClassId)
+  const [activeSchoolId, setActiveSchoolId] = useState<string>(selectedSchoolId || '');
   const [activeClassId, setActiveClassId] = useState<string>(selectedClassId || '');
   const [viewMode, setViewMode] = useState<'table' | 'student-check'>('table');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'complete' | 'incomplete' | 'passed' | 'failed'>('all');
   const [showConfig, setShowConfig] = useState(false);
+  const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [selectedStudentForCard, setSelectedStudentForCard] = useState<Student | null>(null);
+  const [isMaximized, setIsMaximized] = useState(false);
 
   const printRef = useRef<HTMLDivElement>(null);
 
-  // Sync activeClassId when modal opens or selectedClassId changes
+  // Sync activeSchoolId and activeClassId when modal opens or selections change
   useEffect(() => {
-    if (selectedClassId) {
-      setActiveClassId(selectedClassId);
-    } else if (classRooms.length > 0) {
-      setActiveClassId(classRooms[0].id);
+    if (selectedSchoolId) {
+      setActiveSchoolId(selectedSchoolId);
+    } else if (schools.length > 0) {
+      setActiveSchoolId(schools[0].id);
     }
-  }, [selectedClassId, classRooms, isOpen]);
+  }, [selectedSchoolId, schools, isOpen]);
+
+  // Classes filtered by the active school
+  const currentSchoolClassrooms = useMemo(() => {
+    if (!activeSchoolId) return classRooms;
+    const filtered = classRooms.filter(c => c.schoolId === activeSchoolId);
+    return filtered.length > 0 ? filtered : classRooms;
+  }, [classRooms, activeSchoolId]);
+
+  useEffect(() => {
+    if (selectedClassId && currentSchoolClassrooms.some(c => c.id === selectedClassId)) {
+      setActiveClassId(selectedClassId);
+    } else if (currentSchoolClassrooms.length > 0) {
+      setActiveClassId(currentSchoolClassrooms[0].id);
+    }
+  }, [selectedClassId, currentSchoolClassrooms, isOpen]);
 
   const currentClass = useMemo(() => {
-    return classRooms.find(c => c.id === activeClassId) || classRooms[0];
-  }, [classRooms, activeClassId]);
+    return classRooms.find(c => c.id === activeClassId) || currentSchoolClassrooms[0] || classRooms[0];
+  }, [classRooms, currentSchoolClassrooms, activeClassId]);
 
   const currentSchool = useMemo(() => {
-    return schools.find(s => s.id === (currentClass?.schoolId || selectedSchoolId)) || schools[0];
-  }, [schools, currentClass, selectedSchoolId]);
+    return schools.find(s => s.id === (activeSchoolId || currentClass?.schoolId || selectedSchoolId)) || schools[0];
+  }, [schools, activeSchoolId, currentClass, selectedSchoolId]);
 
   // Exam Max score configurations (Stored in localStorage per classroom)
   const [midtermMax, setMidtermMax] = useState<number>(20);
@@ -278,6 +303,8 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
 
   // Quick fill affective score for all students
   const handleQuickFillAffective = async (score: number) => {
+    playSuccessChime();
+    triggerSaveConfetti();
     const records = classStudents.map(st => {
       const existing = examMap.get(st.id);
       return {
@@ -511,93 +538,135 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] flex items-center justify-center p-2 sm:p-4 md:p-6 bg-black/85 backdrop-blur-md transition-all animate-in fade-in duration-200">
-      <div className="relative w-full max-w-7xl max-h-[95vh] rounded-3xl overflow-hidden border-2 border-[#d4af37]/40 shadow-[0_25px_60px_rgba(0,0,0,0.9),0_0_35px_rgba(212,175,55,0.18)] bg-[#051a12] text-[#fcfbf7] flex flex-col transition-all animate-in zoom-in-95 duration-200">
+    <div className={`fixed inset-0 z-[9999] flex items-center justify-center ${isMaximized ? 'p-0' : 'p-1 sm:p-2 md:p-3'} bg-black/85 backdrop-blur-md transition-all animate-in fade-in duration-200`}>
+      <div className={`relative w-full ${isMaximized ? 'max-w-none h-full rounded-none border-0' : 'max-w-[99vw] xl:max-w-[98rem] h-[96vh] rounded-2xl sm:rounded-3xl border-2 border-[#d4af37]/40'} overflow-hidden shadow-[0_25px_60px_rgba(0,0,0,0.9),0_0_35px_rgba(212,175,55,0.18)] bg-[#051a12] text-[#fcfbf7] flex flex-col transition-all animate-in zoom-in-95 duration-200`}>
         
         {/* MODAL HEADER (Hidden in Print) */}
-        <div className="no-print p-4 sm:p-5 border-b border-[#d4af37]/25 bg-gradient-to-r from-[#03150e] via-[#052217] to-[#041a12] flex flex-col md:flex-row md:items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-gradient-to-br from-[#d4af37]/20 to-[#10b981]/20 border border-[#d4af37]/40 text-[#d4af37] shadow-inner">
-              <FileSpreadsheet className="w-6 h-6 text-[#f3d375]" />
+        <div className="no-print px-2.5 sm:px-4 py-2 border-b border-[#d4af37]/25 bg-gradient-to-r from-[#03150e] via-[#052217] to-[#041a12] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <div className="p-1.5 rounded-xl bg-gradient-to-br from-[#d4af37]/20 to-[#10b981]/20 border border-[#d4af37]/40 text-[#d4af37] shadow-inner shrink-0">
+              <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5 text-[#f3d375]" />
             </div>
-            <div>
-              <div className="flex items-center flex-wrap gap-2">
-                <h2 className="text-base sm:text-lg font-black text-[#fcfbf7] tracking-tight">
-                  สรุปคะแนน & การส่งงาน (พร้อมคะแนนสอบ)
-                </h2>
-                
-                {/* Classroom Selector Dropdown right in the modal */}
+            <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+              <h2 className="text-sm sm:text-base font-black text-[#fcfbf7] tracking-tight whitespace-nowrap">
+                สรุปคะแนน & การส่งงาน
+              </h2>
+              
+              {/* School Selector Dropdown */}
+              <div className="flex items-center gap-1 bg-[#031810] border border-[#d4af37]/40 rounded-lg px-2 py-0.5 shadow-inner">
+                <SchoolIcon className="w-3 h-3 text-[#d4af37] shrink-0" />
+                <select
+                  value={activeSchoolId}
+                  onChange={(e) => {
+                    const newSchoolId = e.target.value;
+                    setActiveSchoolId(newSchoolId);
+                    // Auto-select first class in new school
+                    const newClasses = classRooms.filter(c => c.schoolId === newSchoolId);
+                    if (newClasses.length > 0) {
+                      setActiveClassId(newClasses[0].id);
+                    }
+                  }}
+                  className="bg-transparent text-[#f3d375] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[120px] sm:max-w-[160px] truncate"
+                  title="เลือกโรงเรียน"
+                >
+                  {schools.map(s => (
+                    <option key={s.id} value={s.id} className="bg-[#031810] text-white">
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Classroom Selector Dropdown (filtered by school) */}
+              <div className="flex items-center gap-1 bg-[#031810] border border-[#d4af37]/40 rounded-lg px-2 py-0.5 shadow-inner">
+                <span className="text-[11px] sm:text-xs text-[#d4af37] font-semibold">ห้อง:</span>
                 <select
                   value={activeClassId}
                   onChange={(e) => {
                     setActiveClassId(e.target.value);
                     if (setSelectedClassId) setSelectedClassId(e.target.value);
                   }}
-                  className="bg-[#031810] text-[#f3d375] font-bold text-xs rounded-xl px-2.5 py-1 border border-[#d4af37]/40 outline-none cursor-pointer hover:border-[#d4af37]"
+                  className="bg-transparent text-[#f3d375] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[90px] sm:max-w-[120px] truncate"
+                  title="เลือกห้องเรียน"
                 >
-                  {classRooms.map(c => (
+                  {currentSchoolClassrooms.map(c => (
                     <option key={c.id} value={c.id} className="bg-[#031810] text-white">
                       {c.name}
                     </option>
                   ))}
                 </select>
               </div>
-              <p className="text-xs text-[#d4af37]/80 mt-0.5">
-                โรงเรียน: {currentSchool?.name || '-'} | นักเรียนทั้งหมด {classStudents.length} คน | ชิ้นงาน {classAssignments.length} ชิ้น | คะแนนเต็มรวม {grandTotalMax} คะแนน
-              </p>
+
+              {/* Summary info tag */}
+              <span className="hidden lg:inline-block text-[11px] text-[#d4af37]/80 font-medium px-2 py-0.5 rounded-md bg-black/30 border border-white/5 truncate">
+                นักเรียน {classStudents.length} คน | งาน {classAssignments.length} ชิ้น | รวม {grandTotalMax} คะแนน
+              </span>
             </div>
           </div>
 
-          <div className="flex items-center flex-wrap gap-2">
+          <div className="flex items-center flex-wrap gap-1 sm:gap-1.5 ml-auto">
             {/* View Mode Toggle: Table vs Student Check */}
-            <div className="flex items-center p-1 bg-black/40 rounded-xl border border-white/10 text-xs">
+            <div className="flex items-center p-0.5 bg-black/40 rounded-lg border border-white/10 text-xs">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-2 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1 text-xs ${
                   viewMode === 'table'
                     ? 'bg-[#d4af37] text-[#02140d] shadow'
                     : 'text-gray-300 hover:text-white'
                 }`}
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                ตารางทั้งห้อง
+                <FileSpreadsheet className="w-3 h-3" />
+                <span>ตาราง</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('student-check')}
-                className={`px-3 py-1.5 rounded-lg font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                className={`px-2 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1 text-xs ${
                   viewMode === 'student-check'
                     ? 'bg-[#10b981] text-white shadow'
                     : 'text-gray-300 hover:text-white'
                 }`}
               >
-                <UserCheck className="w-3.5 h-3.5" />
-                เช็กคะแนนรายคน
+                <UserCheck className="w-3 h-3" />
+                <span>รายคน</span>
               </button>
             </div>
+
+            {/* Notification Bell Button inside Grade Summary Modal */}
+            <button
+              type="button"
+              onClick={openNotificationModal}
+              className="p-1.5 sm:px-2 sm:py-1 bg-white/[0.07] hover:bg-white/[0.14] text-[#fcfbf7] border border-white/15 hover:border-[#d4af37]/50 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+              title="เปิดการแจ้งเตือน & ประวัติกิจกรรม"
+            >
+              <Bell className="w-3.5 h-3.5 text-[#f3d375]" />
+              <span className="hidden xl:inline">แจ้งเตือน</span>
+            </button>
 
             <button
               type="button"
               onClick={() => setShowConfig(!showConfig)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 ${
+              className={`p-1.5 sm:px-2 sm:py-1 rounded-lg text-xs font-bold border transition-all flex items-center gap-1 cursor-pointer active:scale-95 ${
                 showConfig
                   ? 'bg-[#d4af37] text-[#02140d] border-[#d4af37] shadow-md shadow-[#d4af37]/30'
                   : 'bg-white/[0.06] text-[#fcfbf7] border-white/15 hover:border-[#d4af37]/40'
               }`}
+              title="ปรับสัดส่วนคะแนน"
             >
               <Sliders className="w-3.5 h-3.5" />
-              {showConfig ? 'ซ่อนเกณฑ์' : 'ปรับสัดส่วนคะแนน'}
+              <span className="hidden sm:inline">{showConfig ? 'ซ่อนเกณฑ์' : 'ปรับเกณฑ์'}</span>
             </button>
 
             {/* EXCEL EXPORT BUTTON */}
             <button
               type="button"
               onClick={handleExportExcel}
-              className="px-3.5 py-2 bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] text-white text-xs font-bold rounded-xl shadow-md shadow-[#10b981]/25 hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="p-1.5 sm:px-2.5 sm:py-1 bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] text-white text-xs font-bold rounded-lg shadow-sm hover:brightness-110 transition-all flex items-center gap-1 cursor-pointer active:scale-95"
               title="ดาวน์โหลดไฟล์ Excel (.xlsx)"
             >
-              <Download className="w-3.5 h-3.5" /> ส่งออก Excel
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Excel</span>
             </button>
 
             {/* DIRECT PDF EXPORT BUTTON */}
@@ -605,27 +674,40 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
               type="button"
               onClick={handleExportPdf}
               disabled={isExportingPdf}
-              className="px-3.5 py-2 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02130c] text-xs font-bold rounded-xl shadow-md shadow-[#d4af37]/30 hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
+              className="p-1.5 sm:px-2.5 sm:py-1 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02130c] text-xs font-bold rounded-lg shadow-sm hover:brightness-110 transition-all flex items-center gap-1 cursor-pointer active:scale-95 disabled:opacity-50"
               title="ดาวน์โหลดเป็นไฟล์ PDF (.pdf)"
             >
               <FileText className="w-3.5 h-3.5" />
-              {isExportingPdf ? 'กำลังสร้าง PDF...' : 'ส่งออก PDF'}
+              <span className="hidden sm:inline">{isExportingPdf ? 'สร้าง...' : 'PDF'}</span>
             </button>
 
             {/* PRINT A4 BUTTON */}
             <button
               type="button"
               onClick={handlePrint}
-              className="px-3 py-2 bg-white/10 hover:bg-white/20 text-[#fcfbf7] border border-white/20 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="p-1.5 sm:px-2.5 sm:py-1 bg-white/10 hover:bg-white/20 text-[#fcfbf7] border border-white/20 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95"
               title="พิมพ์เอกสาร A4 หรือบันทึกผ่านหน้าต่างเบราว์เซอร์"
             >
-              <Printer className="w-3.5 h-3.5" /> พิมพ์ A4
+              <Printer className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">พิมพ์ A4</span>
+            </button>
+
+            {/* FULLSCREEN MAXIMIZE/RESTORE BUTTON */}
+            <button
+              type="button"
+              onClick={() => setIsMaximized(!isMaximized)}
+              className="p-1.5 sm:px-2 sm:py-1 bg-[#d4af37]/20 hover:bg-[#d4af37]/30 text-[#f3d375] border border-[#d4af37]/40 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+              title={isMaximized ? "ย่อหน้าต่างกลับ" : "ขยายเต็มหน้าจอเพื่อดูรายชื่อนักเรียนชัดเจน"}
+            >
+              {isMaximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              <span className="hidden md:inline">{isMaximized ? "ย่อ" : "เต็มจอ"}</span>
             </button>
 
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 ml-1"
+              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 ml-0.5"
+              title="ปิดหน้าต่าง"
             >
               <X className="w-4 h-4" />
             </button>
@@ -718,26 +800,26 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         )}
 
         {/* FILTER & STATS BAR (Hidden in Print) */}
-        <div className="no-print p-3 sm:p-4 bg-[#031810]/70 border-b border-[#d4af37]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+        <div className="no-print px-2.5 sm:px-4 py-1.5 bg-[#031810]/80 border-b border-[#d4af37]/20 flex flex-wrap items-center justify-between gap-2 shrink-0">
           {/* Search and status filters */}
-          <div className="flex items-center flex-wrap gap-2">
-            <div className="relative w-48 sm:w-64">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <div className="flex items-center flex-wrap gap-1.5">
+            <div className="relative w-40 sm:w-56">
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
               <input
                 type="text"
-                placeholder="ค้นหาชื่อ, เลขที่, รหัสนักเรียน..."
+                placeholder="ค้นหาชื่อ, เลขที่, รหัส..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full bg-[#02130c] border border-white/15 focus:border-[#d4af37] rounded-xl pl-8 pr-3 py-1.5 text-xs text-[#fcfbf7] outline-none"
+                className="w-full bg-[#02130c] border border-white/15 focus:border-[#d4af37] rounded-lg pl-7 pr-2 py-1 text-xs text-[#fcfbf7] outline-none"
               />
             </div>
 
             {viewMode === 'table' && (
-              <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10 text-xs">
+              <div className="flex items-center gap-0.5 bg-black/40 p-0.5 rounded-lg border border-white/10 text-xs">
                 <button
                   type="button"
                   onClick={() => setFilterStatus('all')}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
                     filterStatus === 'all' ? 'bg-[#d4af37] text-black font-bold' : 'text-gray-300 hover:text-white'
                   }`}
                 >
@@ -746,7 +828,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 <button
                   type="button"
                   onClick={() => setFilterStatus('complete')}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
                     filterStatus === 'complete' ? 'bg-[#10b981] text-white font-bold' : 'text-gray-300 hover:text-white'
                   }`}
                 >
@@ -755,7 +837,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 <button
                   type="button"
                   onClick={() => setFilterStatus('incomplete')}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
                     filterStatus === 'incomplete' ? 'bg-rose-600 text-white font-bold' : 'text-gray-300 hover:text-white'
                   }`}
                 >
@@ -764,7 +846,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 <button
                   type="button"
                   onClick={() => setFilterStatus('passed')}
-                  className={`px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer ${
+                  className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
                     filterStatus === 'passed' ? 'bg-teal-600 text-white font-bold' : 'text-gray-300 hover:text-white'
                   }`}
                 >
@@ -775,16 +857,16 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
           </div>
 
           {/* Quick Summary Chips */}
-          <div className="flex items-center gap-2 overflow-x-auto text-xs">
-            <div className="px-3 py-1 rounded-xl bg-black/40 border border-white/10 flex items-center gap-1.5 whitespace-nowrap">
-              <TrendingUp className="w-3.5 h-3.5 text-[#f3d375]" />
+          <div className="flex items-center gap-1.5 text-xs">
+            <div className="px-2.5 py-0.5 rounded-lg bg-black/40 border border-white/10 flex items-center gap-1 whitespace-nowrap text-[11px]">
+              <TrendingUp className="w-3 h-3 text-[#f3d375]" />
               <span className="text-gray-400">เฉลี่ยรวม:</span>
               <span className="font-bold text-[#f3d375]">{stats.avgScore}</span>
               <span className="text-[10px] text-gray-400">({stats.avgPct}%)</span>
             </div>
 
-            <div className="px-3 py-1 rounded-xl bg-black/40 border border-white/10 flex items-center gap-1.5 whitespace-nowrap">
-              <Award className="w-3.5 h-3.5 text-[#10b981]" />
+            <div className="px-2.5 py-0.5 rounded-lg bg-black/40 border border-white/10 flex items-center gap-1 whitespace-nowrap text-[11px]">
+              <Award className="w-3 h-3 text-[#10b981]" />
               <span className="text-gray-400">เกรด 4:</span>
               <span className="font-bold text-[#10b981]">{stats.grade4Count} คน</span>
             </div>
@@ -792,7 +874,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         </div>
 
         {/* MAIN DATA CONTAINER */}
-        <div className="flex-1 overflow-auto p-3 sm:p-5 bg-[#03150e]/60">
+        <div className="flex-1 min-h-0 overflow-auto p-2 sm:p-3 bg-[#03150e]/60">
           
           {/* EMPTY STATE IF NO STUDENTS */}
           {classStudents.length === 0 ? (
@@ -1273,16 +1355,16 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         </div>
 
         {/* FOOTER (Hidden on Print) */}
-        <div className="no-print p-3 sm:p-4 border-t border-[#d4af37]/25 bg-gradient-to-r from-[#03150e] via-[#052217] to-[#041a12] flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
-          <div className="text-xs text-gray-400 flex items-center gap-2">
+        <div className="no-print px-3 sm:px-4 py-1.5 border-t border-[#d4af37]/25 bg-gradient-to-r from-[#03150e] via-[#052217] to-[#041a12] flex items-center justify-between gap-2 shrink-0">
+          <div className="text-[11px] sm:text-xs text-gray-400 flex items-center gap-1.5 truncate">
             <span>💡 กรอกคะแนนสอบกลางภาค/ปลายภาค/จิตพิสัยในตารางได้โดยตรง ระบบจะคำนวณเกรดและบันทึกอัตโนมัติ</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
-              className="px-5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-white/10 hover:bg-white/20 text-[#fcfbf7] transition-all cursor-pointer active:scale-95"
+              className="px-4 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20 text-[#fcfbf7] transition-all cursor-pointer active:scale-95"
             >
               ปิดหน้าต่าง
             </button>

@@ -1,9 +1,28 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
-import { Palette, Bell, Wifi, WifiOff, RefreshCw, X, CheckCircle2, AlertTriangle, Info, Sparkles, School as SchoolIcon, Layers, Settings, Plus } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { 
+  Palette, 
+  Bell, 
+  Wifi, 
+  WifiOff, 
+  RefreshCw, 
+  X, 
+  CheckCircle2, 
+  AlertTriangle, 
+  Info, 
+  Sparkles, 
+  School as SchoolIcon, 
+  Layers, 
+  Settings, 
+  Trash2,
+  CheckCheck,
+  BellRing,
+  Send
+} from 'lucide-react';
+import { motion } from 'motion/react';
 import { SchoolModal } from './SchoolModal';
+import { NotificationDrawer } from './NotificationDrawer';
 
 interface HeaderProps {
   activeTab: string;
@@ -15,20 +34,18 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
     isOnline,
     isSyncing,
     notifications,
-    markNotificationRead,
-    clearNotifications,
     schools,
     classRooms,
     selectedSchoolId,
     selectedClassId,
     setSelectedSchoolId,
-    setSelectedClassId
+    setSelectedClassId,
+    openNotificationModal
   } = useApp();
 
-  const [showNotifModal, setShowNotifModal] = useState(false);
   const [showSchoolModal, setShowSchoolModal] = useState(false);
-  const unreadCount = notifications.filter(n => !n.read).length;
 
+  const unreadCount = notifications.filter(n => !n.read).length;
   const currentSchoolClasses = classRooms.filter(c => c.schoolId === selectedSchoolId);
 
   const navItems = [
@@ -41,7 +58,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
   ];
 
   return (
-    <header className="sticky top-0 z-40 bg-[#031810]/85 backdrop-blur-2xl border-b border-[#d4af37]/25 shadow-[0_10px_30px_rgba(0,0,0,0.6)]">
+    <header className="no-print sticky top-0 z-40 bg-[#031810]/85 backdrop-blur-2xl border-b border-[#d4af37]/25 shadow-[0_10px_30px_rgba(0,0,0,0.6)]">
       {/* Decorative Luminous Gold & Emerald Accent Bar */}
       <div className="h-[2.5px] w-full bg-gradient-to-r from-[#059669] via-[#d4af37] to-[#10b981] opacity-90 shadow-[0_0_12px_rgba(212,175,55,0.6)]" />
 
@@ -73,22 +90,25 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
 
           {/* Quick Stats / Right actions on Mobile */}
           <div className="flex md:hidden items-center gap-2">
+            {/* Mobile Clickable Notification Bell */}
             <button
-              onClick={() => setShowNotifModal(true)}
-              className="relative p-2 rounded-xl bg-white/[0.05] text-[#fcfbf7] hover:bg-white/10 border border-[#d4af37]/30 active:scale-90 transition-all cursor-pointer"
-              title="การแจ้งเตือน"
+              type="button"
+              onClick={openNotificationModal}
+              aria-label="เปิดการแจ้งเตือน"
+              className="relative p-2.5 min-w-[42px] min-h-[42px] flex items-center justify-center rounded-2xl bg-[#042116] hover:bg-[#d4af37]/20 text-[#fcfbf7] border border-[#d4af37]/40 shadow-md active:scale-90 transition-all cursor-pointer z-20"
+              title="คลิกเพื่อดูการแจ้งเตือนและประวัติกิจกรรม"
             >
-              <Bell className="w-4 h-4 text-[#d4af37]" />
+              <Bell className={`w-5 h-5 ${unreadCount > 0 ? 'text-[#f3d375] animate-pulse' : 'text-[#d4af37]'}`} />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 bg-gradient-to-r from-[#d4af37] to-[#10b981] text-[#02130c] text-[9px] font-extrabold rounded-full flex items-center justify-center animate-bounce shadow-md">
-                  {unreadCount}
+                <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 bg-gradient-to-r from-[#d4af37] via-[#e5c158] to-[#10b981] text-[#02130c] text-[10px] font-black rounded-full flex items-center justify-center shadow-lg border border-[#02130c]">
+                  {unreadCount > 99 ? '99+' : unreadCount}
                 </span>
               )}
             </button>
-            <div className={`p-1.5 rounded-xl border text-[11px] flex items-center gap-1 ${
+            <div className={`p-2 rounded-2xl border text-[11px] flex items-center gap-1 ${
               isOnline ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
             }`}>
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+              {isOnline ? <Wifi className="w-4 h-4" /> : <WifiOff className="w-4 h-4" />}
             </div>
           </div>
         </div>
@@ -138,7 +158,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
 
           {/* Desktop Right items */}
           <div className="hidden md:flex items-center gap-2 ml-auto">
-            <div className={`px-3 py-1 rounded-xl border text-xs flex items-center gap-1.5 ${
+            <div className={`px-3 py-1.5 rounded-xl border text-xs flex items-center gap-1.5 ${
               isOnline ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
             }`}>
               {isOnline ? <Wifi className="w-3.5 h-3.5 text-emerald-400" /> : <WifiOff className="w-3.5 h-3.5 text-amber-400" />}
@@ -146,15 +166,18 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
               {isSyncing && <RefreshCw className="w-3 h-3 animate-spin text-amber-300" />}
             </div>
 
+            {/* Desktop Clickable Notification Bell */}
             <button
-              onClick={() => setShowNotifModal(true)}
-              className="relative p-2 rounded-xl bg-white/[0.05] text-[#fcfbf7] hover:bg-[#d4af37]/20 border border-[#d4af37]/30 hover:border-[#d4af37]/60 transition-all cursor-pointer active:scale-90"
-              title="การแจ้งเตือน"
+              type="button"
+              onClick={openNotificationModal}
+              aria-label="เปิดการแจ้งเตือน"
+              className="relative p-2.5 min-w-[42px] min-h-[42px] flex items-center justify-center rounded-2xl bg-[#042116] hover:bg-[#d4af37]/20 text-[#fcfbf7] border border-[#d4af37]/40 hover:border-[#d4af37]/70 shadow-md hover:shadow-[0_0_15px_rgba(212,175,55,0.35)] transition-all cursor-pointer active:scale-90 z-20"
+              title="คลิกเพื่อดูการแจ้งเตือนและประวัติกิจกรรม"
             >
-              <Bell className="w-4 h-4 text-[#d4af37]" />
+              <Bell className={`w-4 h-4 ${unreadCount > 0 ? 'text-[#f3d375] animate-pulse' : 'text-[#d4af37]'}`} />
               {unreadCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 bg-gradient-to-r from-[#d4af37] to-[#10b981] text-[#02130c] text-[9px] font-extrabold rounded-full flex items-center justify-center animate-bounce shadow-md">
-                  {unreadCount}
+                <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 bg-gradient-to-r from-[#d4af37] via-[#e5c158] to-[#10b981] text-[#02130c] text-[10px] font-black rounded-full flex items-center justify-center shadow-lg border border-[#02130c]">
+                  {unreadCount > 99 ? '99+' : unreadCount}
                 </span>
               )}
             </button>
@@ -191,91 +214,6 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
         </div>
       </div>
 
-      {/* Notification Modal Drawer */}
-      <AnimatePresence>
-        {showNotifModal && typeof document !== 'undefined' && createPortal(
-          <div
-            className="fixed inset-0 z-[9999] flex items-start justify-end p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-150"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setShowNotifModal(false);
-            }}
-          >
-            <motion.div
-              initial={{ opacity: 0, x: 50 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 50 }}
-              className="bg-[#041c14] border-2 border-[#d4af37]/40 rounded-3xl w-full max-w-md p-5 shadow-[0_20px_50px_rgba(0,0,0,0.9)] relative text-[#fcfbf7] mt-2 sm:mt-12"
-            >
-              <div className="flex items-center justify-between pb-3 border-b border-[#d4af37]/20 relative z-10">
-                <div className="flex items-center gap-2">
-                  <Bell className="w-5 h-5 text-[#d4af37]" />
-                  <h3 className="font-bold text-base text-[#fcfbf7]">ประวัติการบันทึก & การแจ้งเตือน</h3>
-                  {unreadCount > 0 && (
-                    <span className="text-xs font-bold bg-gradient-to-r from-[#d4af37] to-[#10b981] text-[#02130c] px-2 py-0.5 rounded-full shadow">
-                      ใหม่ {unreadCount}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  {notifications.length > 0 && (
-                    <button
-                      onClick={clearNotifications}
-                      className="text-xs text-[#d4af37] hover:underline cursor-pointer active:scale-95"
-                    >
-                      ล้างทั้งหมด
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setShowNotifModal(false)}
-                    className="p-1 rounded-lg hover:bg-white/10 text-gray-400 hover:text-white cursor-pointer active:scale-90"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-3 max-h-[60vh] overflow-y-auto space-y-2 relative z-10 pr-1">
-                {notifications.length === 0 ? (
-                  <div className="py-8 text-center text-gray-400">
-                    <CheckCircle2 className="w-8 h-8 mx-auto mb-2 text-[#10b981]/60" />
-                    <p className="text-sm font-medium">ไม่มีการแจ้งเตือนใหม่ในขณะนี้</p>
-                    <p className="text-xs text-gray-500 mt-1">ข้อมูลทั้งหมดซิงค์กับฐานข้อมูล Firebase เรียบร้อย</p>
-                  </div>
-                ) : (
-                  notifications.map((notif) => {
-                    const timeStr = new Date(notif.timestamp).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-                    return (
-                      <div
-                        key={notif.id}
-                        onClick={() => markNotificationRead(notif.id)}
-                        className={`p-3 rounded-2xl border transition-all cursor-pointer active:scale-[0.98] ${
-                          notif.read ? 'bg-white/[0.02] border-white/5 opacity-80' : 'bg-white/[0.06] border-[#d4af37]/40 shadow-sm'
-                        }`}
-                      >
-                        <div className="flex items-start gap-2.5">
-                          {notif.type === 'success' && <CheckCircle2 className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />}
-                          {notif.type === 'warning' && <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />}
-                          {notif.type === 'update' && <Sparkles className="w-4 h-4 text-[#d4af37] mt-0.5 shrink-0" />}
-                          {notif.type === 'info' && <Info className="w-4 h-4 text-blue-400 mt-0.5 shrink-0" />}
-                          <div className="flex-1">
-                            <div className="flex items-center justify-between">
-                              <h4 className="text-xs font-bold text-[#fcfbf7]">{notif.title}</h4>
-                              <span className="text-[10px] text-gray-400">{timeStr}</span>
-                            </div>
-                            <p className="text-xs text-gray-300 mt-0.5">{notif.message}</p>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </motion.div>
-          </div>,
-          document.body
-        )}
-      </AnimatePresence>
-
       {/* SCHOOL MANAGER MODAL */}
       <SchoolModal
         isOpen={showSchoolModal}
@@ -284,3 +222,4 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
     </header>
   );
 };
+
