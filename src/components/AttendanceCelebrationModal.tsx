@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2, Sparkles, Award, Users, Calendar, X, Heart } from 'lucide-react';
@@ -26,32 +26,35 @@ export const AttendanceCelebrationModal: React.FC<AttendanceCelebrationModalProp
   mode = 'manual_save'
 }) => {
   const [progress, setProgress] = useState(100);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
 
     // Trigger celebration effects
     triggerGrandCelebration();
+    setProgress(100);
 
-    // Auto-dismiss countdown (4.5 seconds)
     const duration = 4500;
     const interval = 50;
-    const step = (interval / duration) * 100;
+    const startTime = Date.now();
 
-    setProgress(100);
-    const timer = setInterval(() => {
-      setProgress(prev => {
-        if (prev <= step) {
-          clearInterval(timer);
-          onClose();
-          return 0;
-        }
-        return prev - step;
-      });
+    const progressTimer = setInterval(() => {
+      const elapsed = Date.now() - startTime;
+      const remainingPct = Math.max(0, 100 - (elapsed / duration) * 100);
+      setProgress(remainingPct);
     }, interval);
 
-    return () => clearInterval(timer);
-  }, [isOpen, onClose]);
+    const dismissTimer = setTimeout(() => {
+      onCloseRef.current();
+    }, duration);
+
+    return () => {
+      clearInterval(progressTimer);
+      clearTimeout(dismissTimer);
+    };
+  }, [isOpen]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { GradeSummaryModal } from './GradeSummaryModal';
+import * as XLSX from 'xlsx';
 import {
   BarChart3,
   TrendingUp,
@@ -14,7 +15,9 @@ import {
   Star,
   Sparkles,
   ArrowUpDown,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Download,
+  Printer
 } from 'lucide-react';
 
 export const SummaryTab: React.FC = () => {
@@ -25,8 +28,10 @@ export const SummaryTab: React.FC = () => {
     grades,
     selectedSchoolId,
     selectedClassId,
+    setSelectedClassId,
     classRooms,
-    schools
+    schools,
+    addNotification
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -159,6 +164,37 @@ export const SummaryTab: React.FC = () => {
     }
   };
 
+  const handleExportSummaryExcel = () => {
+    if (studentMetrics.length === 0) {
+      addNotification('ไม่มีข้อมูล', 'ไม่มีข้อมูลนักเรียนสำหรับส่งออก', 'warning');
+      return;
+    }
+
+    const rows = sortedAndFiltered.map(m => ({
+      'เลขที่': m.student.studentNumber,
+      'รหัสประจำตัว': m.student.studentCode || '-',
+      'ชื่อ-นามสกุล': m.student.name,
+      'อัตราการเข้าเรียน (%)': `${m.attendancePct}%`,
+      'มา (วัน)': m.presentCount,
+      'สาย (วัน)': m.lateCount,
+      'ขาด (วัน)': m.absentCount,
+      'ลา (วัน)': m.leaveCount,
+      'ส่งงานแล้ว (ชิ้น)': `${m.completedAssignments}/${classAssignments.length}`,
+      'คะแนนสะสม': m.totalScore,
+      'คะแนนเต็ม': totalMaxScore,
+      'ร้อยละคะแนน (%)': `${m.scorePct}%`,
+      'ผลการประเมิน': m.attendancePct >= 80 ? 'เวลาเรียนผ่านเกณฑ์' : 'เวลาเรียนไม่พอ'
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'สรุปภาพรวมรายบุคคล');
+
+    const fileName = `ArtRoll_ภาพรวมนักเรียน_${currentClass?.name || 'Class'}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
+  };
+
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Overview Metric Banner in Emerald & Gold */}
@@ -218,11 +254,41 @@ export const SummaryTab: React.FC = () => {
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
+            {/* Classroom Selector */}
+            <div className="flex items-center gap-1.5 bg-[#02140d]/90 px-3 py-2 rounded-2xl border border-[#d4af37]/35 shadow-inner text-xs">
+              <span className="text-[#d4af37] font-bold">ห้องเรียน:</span>
+              <select
+                id="summary-class-select"
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="bg-transparent text-[#fcfbf7] font-bold outline-none cursor-pointer text-xs"
+              >
+                {classRooms
+                  .filter(c => !selectedSchoolId || c.schoolId === selectedSchoolId)
+                  .map(c => (
+                    <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
             <button
+              id="btn-open-summary-grades-modal"
               onClick={() => setShowGradeSummaryModal(true)}
-              className="px-4 py-2 bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] text-white text-xs sm:text-sm font-bold rounded-2xl shadow-lg shadow-[#10b981]/25 hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="px-3.5 py-2 bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] text-white text-xs sm:text-sm font-bold rounded-2xl shadow-lg shadow-[#10b981]/25 hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
             >
               <FileSpreadsheet className="w-4 h-4 text-[#f3d375]" /> ตารางสรุปคะแนน & สอบ
+            </button>
+
+            <button
+              type="button"
+              id="btn-export-summary-excel"
+              onClick={handleExportSummaryExcel}
+              className="px-3 py-2 bg-[#04281a] hover:bg-[#073d28] text-white border border-emerald-500/40 text-xs font-bold rounded-2xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              title="ส่งออกสรุปภาพรวมรายบุคคลเป็น Excel"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" /> ส่งออก Excel
             </button>
 
             {/* Search bar */}

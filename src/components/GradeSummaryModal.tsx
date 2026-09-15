@@ -37,7 +37,7 @@ import {
 import { playSuccessChime, triggerSaveConfetti } from '../utils/soundEffects';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas-pro';
 import { NotificationDrawer } from './NotificationDrawer';
 
 interface GradeSummaryModalProps {
@@ -53,6 +53,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
     examRecords,
     selectedSchoolId,
     selectedClassId,
+    setSelectedSchoolId,
     setSelectedClassId,
     schools,
     classRooms,
@@ -63,8 +64,8 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
   } = useApp();
 
   // Local active class selection inside modal (defaults to selectedClassId)
-  const [activeSchoolId, setActiveSchoolId] = useState<string>(selectedSchoolId || '');
-  const [activeClassId, setActiveClassId] = useState<string>(selectedClassId || '');
+  const [activeSchoolId, setActiveSchoolId] = useState<string>(selectedSchoolId || (schools[0]?.id ?? ''));
+  const [activeClassId, setActiveClassId] = useState<string>(selectedClassId || (classRooms[0]?.id ?? ''));
   const [viewMode, setViewMode] = useState<'table' | 'student-check'>('table');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'complete' | 'incomplete' | 'passed' | 'failed'>('all');
@@ -76,29 +77,45 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
 
   const printRef = useRef<HTMLDivElement>(null);
 
-  // Sync activeSchoolId and activeClassId when modal opens or selections change
+  // Sync initial state only when modal opens
   useEffect(() => {
-    if (selectedSchoolId) {
-      setActiveSchoolId(selectedSchoolId);
-    } else if (schools.length > 0) {
-      setActiveSchoolId(schools[0].id);
+    if (isOpen) {
+      if (selectedSchoolId) setActiveSchoolId(selectedSchoolId);
+      if (selectedClassId) setActiveClassId(selectedClassId);
     }
-  }, [selectedSchoolId, schools, isOpen]);
+  }, [isOpen]);
 
   // Classes filtered by the active school
   const currentSchoolClassrooms = useMemo(() => {
-    if (!activeSchoolId) return classRooms;
-    const filtered = classRooms.filter(c => c.schoolId === activeSchoolId);
+    const currentSchool = activeSchoolId || selectedSchoolId;
+    if (!currentSchool) return classRooms;
+    const filtered = classRooms.filter(c => c.schoolId === currentSchool);
     return filtered.length > 0 ? filtered : classRooms;
-  }, [classRooms, activeSchoolId]);
+  }, [classRooms, activeSchoolId, selectedSchoolId]);
 
-  useEffect(() => {
-    if (selectedClassId && currentSchoolClassrooms.some(c => c.id === selectedClassId)) {
-      setActiveClassId(selectedClassId);
-    } else if (currentSchoolClassrooms.length > 0) {
-      setActiveClassId(currentSchoolClassrooms[0].id);
+  // Robust Handlers for changing school and classroom
+  const handleSchoolChange = (newSchoolId: string) => {
+    setActiveSchoolId(newSchoolId);
+    setSelectedSchoolId(newSchoolId);
+    const newClasses = classRooms.filter(c => c.schoolId === newSchoolId);
+    if (newClasses.length > 0) {
+      setActiveClassId(newClasses[0].id);
+      setSelectedClassId(newClasses[0].id);
+    } else {
+      setActiveClassId('');
+      setSelectedClassId('');
     }
-  }, [selectedClassId, currentSchoolClassrooms, isOpen]);
+  };
+
+  const handleClassChange = (newClassId: string) => {
+    setActiveClassId(newClassId);
+    setSelectedClassId(newClassId);
+    const targetClass = classRooms.find(c => c.id === newClassId);
+    if (targetClass && targetClass.schoolId && targetClass.schoolId !== activeSchoolId) {
+      setActiveSchoolId(targetClass.schoolId);
+      setSelectedSchoolId(targetClass.schoolId);
+    }
+  };
 
   const currentClass = useMemo(() => {
     return classRooms.find(c => c.id === activeClassId) || currentSchoolClassrooms[0] || classRooms[0];
@@ -556,16 +573,9 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
               <div className="flex items-center gap-1 bg-[#031810] border border-[#d4af37]/40 rounded-lg px-2 py-0.5 shadow-inner">
                 <SchoolIcon className="w-3 h-3 text-[#d4af37] shrink-0" />
                 <select
+                  id="grade-summary-school-select"
                   value={activeSchoolId}
-                  onChange={(e) => {
-                    const newSchoolId = e.target.value;
-                    setActiveSchoolId(newSchoolId);
-                    // Auto-select first class in new school
-                    const newClasses = classRooms.filter(c => c.schoolId === newSchoolId);
-                    if (newClasses.length > 0) {
-                      setActiveClassId(newClasses[0].id);
-                    }
-                  }}
+                  onChange={(e) => handleSchoolChange(e.target.value)}
                   className="bg-transparent text-[#f3d375] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[120px] sm:max-w-[160px] truncate"
                   title="เลือกโรงเรียน"
                 >
@@ -581,11 +591,9 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
               <div className="flex items-center gap-1 bg-[#031810] border border-[#d4af37]/40 rounded-lg px-2 py-0.5 shadow-inner">
                 <span className="text-[11px] sm:text-xs text-[#d4af37] font-semibold">ห้อง:</span>
                 <select
+                  id="grade-summary-class-select"
                   value={activeClassId}
-                  onChange={(e) => {
-                    setActiveClassId(e.target.value);
-                    if (setSelectedClassId) setSelectedClassId(e.target.value);
-                  }}
+                  onChange={(e) => handleClassChange(e.target.value)}
                   className="bg-transparent text-[#f3d375] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[90px] sm:max-w-[120px] truncate"
                   title="เลือกห้องเรียน"
                 >

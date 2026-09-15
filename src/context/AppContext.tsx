@@ -181,6 +181,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return today.toISOString().split('T')[0];
   });
 
+  // Robust synchronized setters for School and Classroom
+  const handleSetSelectedClassId = (classId: string) => {
+    setSelectedClassId(classId);
+    if (classId) {
+      const cls = classRooms.find(c => c.id === classId);
+      if (cls && cls.schoolId && cls.schoolId !== selectedSchoolId) {
+        setSelectedSchoolId(cls.schoolId);
+      }
+    }
+  };
+
+  const handleSetSelectedSchoolId = (schoolId: string) => {
+    setSelectedSchoolId(schoolId);
+    if (schoolId) {
+      const classesInSchool = classRooms.filter(c => c.schoolId === schoolId);
+      if (classesInSchool.length > 0) {
+        if (!classesInSchool.some(c => c.id === selectedClassId)) {
+          setSelectedClassId(classesInSchool[0].id);
+        }
+      } else {
+        setSelectedClassId('');
+      }
+    }
+  };
+
   // Default selection initialization
   useEffect(() => {
     if (schools.length > 0 && (!selectedSchoolId || !schools.some(s => s.id === selectedSchoolId))) {
@@ -397,7 +422,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSchools(prev => [...prev, newSchool]);
     addNotification('เพิ่มโรงเรียน', `เพิ่มโรงเรียน "${name}" เรียบร้อยแล้ว`, 'success');
     try {
-      await setDoc(doc(db, 'schools', id), newSchool);
+      await setDoc(doc(db, 'schools', id), sanitizeForFirestore(newSchool));
     } catch (e) {
       console.error(e);
     }
@@ -407,7 +432,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSchools(prev => prev.map(s => s.id === id ? { ...s, name, code: code || '' } : s));
     addNotification('แก้ไขโรงเรียน', `อัปเดตข้อมูลโรงเรียน "${name}" แล้ว`, 'update');
     try {
-      await setDoc(doc(db, 'schools', id), { id, name, code: code || '' }, { merge: true });
+      await setDoc(doc(db, 'schools', id), sanitizeForFirestore({ id, name, code: code || '' }, true), { merge: true });
     } catch (e) {
       console.error(e);
     }
@@ -439,7 +464,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setClassRooms(prev => [...prev, newClass]);
     addNotification('เพิ่มห้องเรียน', `เพิ่มห้องเรียน "${name}" สำเร็จ`, 'success');
     try {
-      await setDoc(doc(db, 'classes', id), newClass);
+      await setDoc(doc(db, 'classes', id), sanitizeForFirestore(newClass));
     } catch (e) {
       console.error(e);
     }
@@ -449,7 +474,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setClassRooms(prev => prev.map(c => c.id === id ? { ...c, name, schoolId, gradeLevel } : c));
     addNotification('แก้ไขห้องเรียน', `อัปเดตห้องเรียน "${name}" แล้ว`, 'update');
     try {
-      await setDoc(doc(db, 'classes', id), { name, schoolId, gradeLevel }, { merge: true });
+      await setDoc(doc(db, 'classes', id), sanitizeForFirestore({ name, schoolId, gradeLevel }, true), { merge: true });
     } catch (e) {
       console.error(e);
     }
@@ -473,17 +498,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setStudents(prev => [...prev, newStudent]);
     addNotification('เพิ่มนักเรียน', `เพิ่มนักเรียน "${studentData.name}" (เลขที่ ${studentData.studentNumber}) แล้ว`, 'success');
     try {
-      await setDoc(doc(db, 'students', id), newStudent);
+      await setDoc(doc(db, 'students', id), sanitizeForFirestore(newStudent));
     } catch (e) {
       console.error(e);
     }
   };
 
   const updateStudent = async (id: string, studentData: Partial<Student>) => {
-    setStudents(prev => prev.map(st => st.id === id ? { ...st, ...studentData } : st));
+    setStudents(prev => prev.map(st => {
+      if (st.id !== id) return st;
+      const updated = { ...st, ...studentData };
+      if (studentData.lockedStatus === undefined && 'lockedStatus' in studentData) {
+        delete updated.lockedStatus;
+      }
+      return updated;
+    }));
     addNotification('แก้ไขข้อมูลนักเรียน', `บันทึกการแก้ไขนักเรียนแล้ว`, 'update');
     try {
-      await setDoc(doc(db, 'students', id), studentData, { merge: true });
+      await setDoc(doc(db, 'students', id), sanitizeForFirestore(studentData, true), { merge: true });
     } catch (e) {
       console.error(e);
     }
@@ -527,7 +559,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           replaced++;
           const ref = doc(db, 'students', match.id);
           const updated = { ...match, ...item };
-          batch.set(ref, updated, { merge: true });
+          batch.set(ref, sanitizeForFirestore(updated, true), { merge: true });
           const idx = updatedStudentsList.findIndex(s => s.id === match.id);
           if (idx !== -1) updatedStudentsList[idx] = updated;
         } else {
@@ -536,7 +568,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const newId = 'std-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
           const createdStudent: Student = { id: newId, ...item, createdAt: Date.now() };
           const ref = doc(db, 'students', newId);
-          batch.set(ref, createdStudent);
+          batch.set(ref, sanitizeForFirestore(createdStudent));
           updatedStudentsList.push(createdStudent);
         }
       } else {
@@ -544,7 +576,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const newId = 'std-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
         const createdStudent: Student = { id: newId, ...item, createdAt: Date.now() };
         const ref = doc(db, 'students', newId);
-        batch.set(ref, createdStudent);
+        batch.set(ref, sanitizeForFirestore(createdStudent));
         updatedStudentsList.push(createdStudent);
       }
     }
@@ -624,7 +656,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return [...prev, record];
     });
     try {
-      await setDoc(doc(db, 'attendance', id), record, { merge: true });
+      await setDoc(doc(db, 'attendance', id), sanitizeForFirestore(record, true), { merge: true });
     } catch (e) {
       console.error('Record attendance error:', e);
     }
@@ -638,7 +670,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const id = `att_${rec.date}_${rec.studentId}`;
       const record: AttendanceRecord = { id, ...rec };
       const ref = doc(db, 'attendance', id);
-      batch.set(ref, record, { merge: true });
+      batch.set(ref, sanitizeForFirestore(record, true), { merge: true });
 
       const idx = updated.findIndex(r => r.id === id);
       if (idx >= 0) {
@@ -673,7 +705,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAssignments(prev => [...prev, newAsgn]);
     addNotification('สร้างชิ้นงาน', `สร้างรายการชิ้นงาน "${assignmentData.title}" สำเร็จ`, 'success');
     try {
-      await setDoc(doc(db, 'assignments', id), newAsgn);
+      await setDoc(doc(db, 'assignments', id), sanitizeForFirestore(newAsgn));
     } catch (e) {
       console.error(e);
     }
@@ -683,7 +715,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAssignments(prev => prev.map(a => a.id === id ? { ...a, ...assignmentData } : a));
     addNotification('แก้ไขชิ้นงาน', `อัปเดตชิ้นงานแล้ว`, 'update');
     try {
-      await setDoc(doc(db, 'assignments', id), assignmentData, { merge: true });
+      await setDoc(doc(db, 'assignments', id), sanitizeForFirestore(assignmentData, true), { merge: true });
     } catch (e) {
       console.error(e);
     }
@@ -715,7 +747,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     addNotification('บันทึกคะแนน/ผลงาน', `บันทึกคะแนนเรียบร้อยแล้ว`, 'success');
     try {
-      await setDoc(doc(db, 'grades', id), grade, { merge: true });
+      await setDoc(doc(db, 'grades', id), sanitizeForFirestore(grade, true), { merge: true });
     } catch (e) {
       console.error(e);
     }
@@ -812,8 +844,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectedSchoolId,
         selectedClassId,
         selectedDate,
-        setSelectedSchoolId,
-        setSelectedClassId,
+        setSelectedSchoolId: handleSetSelectedSchoolId,
+        setSelectedClassId: handleSetSelectedClassId,
         setSelectedDate,
         addSchool,
         updateSchool,

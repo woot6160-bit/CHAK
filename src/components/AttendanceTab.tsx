@@ -1,8 +1,9 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import { AttendanceRecord } from '../types';
 import { StatusModal } from './StatusModal';
 import { AttendanceCelebrationModal } from './AttendanceCelebrationModal';
+import * as XLSX from 'xlsx';
 import {
   playSuccessChime,
   playCheckTick,
@@ -23,7 +24,9 @@ import {
   ChevronDown,
   Check,
   Sparkles,
-  Award
+  Award,
+  Layers,
+  Download
 } from 'lucide-react';
 
 export const AttendanceTab: React.FC = () => {
@@ -34,6 +37,7 @@ export const AttendanceTab: React.FC = () => {
     classRooms,
     selectedSchoolId,
     selectedClassId,
+    setSelectedClassId,
     selectedDate,
     setSelectedDate,
     recordAttendance,
@@ -48,6 +52,10 @@ export const AttendanceTab: React.FC = () => {
   const [celebrationMode, setCelebrationMode] = useState<'manual_save' | 'all_complete'>('manual_save');
   const [justUpdatedStudentId, setJustUpdatedStudentId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  const handleCloseCelebration = useCallback(() => {
+    setShowCelebrationModal(false);
+  }, []);
 
   // Current classroom details
   const currentClass = useMemo(() => {
@@ -149,10 +157,9 @@ export const AttendanceTab: React.FC = () => {
     const wasAlreadyChecked = !!(existingRec && existingRec.status);
     const newCheckedCount = wasAlreadyChecked ? attendanceStats.checked : attendanceStats.checked + 1;
 
-    if (newCheckedCount === currentClassStudents.length && currentClassStudents.length > 0) {
+    if (!wasAlreadyChecked && newCheckedCount === currentClassStudents.length && currentClassStudents.length > 0) {
       setCelebrationMode('all_complete');
       setShowCelebrationModal(true);
-      triggerGrandCelebration();
     }
   };
 
@@ -254,6 +261,35 @@ export const AttendanceTab: React.FC = () => {
     });
   };
 
+  const handleExportDailyExcel = () => {
+    if (currentClassStudents.length === 0) {
+      addNotification('ไม่มีข้อมูล', 'ไม่มีนักเรียนในห้องนี้สำหรับส่งออก', 'warning');
+      return;
+    }
+
+    const rows = currentClassStudents.map(student => {
+      const rec = dateAttendanceMap.get(student.id);
+      return {
+        'เลขที่': student.studentNumber,
+        'รหัสประจำตัว': student.studentCode || '-',
+        'ชื่อ-นามสกุล': student.name,
+        'วันที่': selectedDate,
+        'ห้องเรียน': currentClass?.name || '-',
+        'สถานะการเช็กชื่อ': rec ? rec.status : 'ยังไม่ระบุ',
+        'เวลาที่บันทึก': rec ? (rec.checkInTime || (rec.timestamp ? new Date(rec.timestamp).toLocaleTimeString('th-TH') : '-')) : '-',
+        'หมายเหตุ': rec?.note || '-'
+      };
+    });
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, `เช็กชื่อ_${selectedDate}`);
+
+    const fileName = `ArtRoll_เช็กชื่อ_${currentClass?.name || 'Class'}_${selectedDate}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
+  };
+
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Top Controls: Date picker, Fast Batch Actions & Search */}
@@ -270,6 +306,26 @@ export const AttendanceTab: React.FC = () => {
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="bg-transparent text-sm text-[#fcfbf7] font-semibold outline-none cursor-pointer"
               />
+            </div>
+
+            {/* Quick Classroom Selector */}
+            <div className="flex items-center gap-2 bg-[#02140d]/80 px-3.5 py-2.5 rounded-2xl border border-[#10b981]/40 backdrop-blur-xl shadow-inner">
+              <Layers className="w-4 h-4 text-[#10b981]" />
+              <label className="text-xs text-[#10b981] font-bold">ห้องเรียน:</label>
+              <select
+                id="attendance-quick-class-select"
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="bg-transparent text-xs sm:text-sm text-[#fcfbf7] font-bold outline-none cursor-pointer"
+              >
+                {classRooms
+                  .filter(c => !selectedSchoolId || c.schoolId === selectedSchoolId)
+                  .map(c => (
+                    <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
             </div>
 
             <div className="flex items-center gap-2 text-xs text-[#fcfbf7]/80 bg-white/[0.04] px-3.5 py-2 rounded-2xl border border-white/10">
@@ -314,6 +370,17 @@ export const AttendanceTab: React.FC = () => {
               className="px-3.5 py-2 bg-gradient-to-r from-[#b45309] to-[#d97706] hover:brightness-110 text-white text-xs font-bold rounded-xl shadow-md transition-all cursor-pointer active:scale-90"
             >
               On Hand ทั้งหมด
+            </button>
+
+            {/* Export Daily Excel Button */}
+            <button
+              type="button"
+              onClick={handleExportDailyExcel}
+              className="px-3 py-2 bg-[#04281a] hover:bg-[#073d28] text-white border border-emerald-500/40 text-xs font-bold rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer active:scale-90"
+              title="ส่งออกผลการเช็กชื่อของวันนี้เป็น Excel"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-400" />
+              <span>ส่งออก Excel</span>
             </button>
 
             {/* Manage/Edit Statuses Button */}
@@ -583,7 +650,7 @@ export const AttendanceTab: React.FC = () => {
       {/* Attendance Celebration Modal with Confetti and Sound Effects */}
       <AttendanceCelebrationModal
         isOpen={showCelebrationModal}
-        onClose={() => setShowCelebrationModal(false)}
+        onClose={handleCloseCelebration}
         dateStr={selectedDate}
         classNameStr={currentClass?.name || 'ห้องเรียน'}
         totalStudents={attendanceStats.total}

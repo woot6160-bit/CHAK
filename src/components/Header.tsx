@@ -46,11 +46,12 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
   const [showSchoolModal, setShowSchoolModal] = useState(false);
 
   const unreadCount = notifications.filter(n => !n.read).length;
-  const currentSchoolClasses = classRooms.filter(c => c.schoolId === selectedSchoolId);
+  const currentSchoolClasses = classRooms.filter(c => !selectedSchoolId || c.schoolId === selectedSchoolId);
 
   const navItems = [
     { id: 'attendance', label: 'เช็กชื่อ', icon: '📝' },
     { id: 'assignments', label: 'งาน / คะแนน', icon: '🎨' },
+    { id: 'term-daily', label: 'บันทึกรายวัน/เทอม/ปี', icon: '📅' },
     { id: 'summary', label: 'สรุปเทอม', icon: '📊' },
     { id: 'reports', label: 'รายงาน', icon: '📑' },
     { id: 'history', label: 'ประวัติ', icon: '⏳' },

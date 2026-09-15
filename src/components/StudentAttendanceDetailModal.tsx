@@ -1,7 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
+import { useApp } from '../context/AppContext';
 import { Student, AttendanceRecord, AttendanceStatusConfig } from '../types';
+import { formatThaiSlashDate } from '../utils/dateUtils';
+import { exportElementToPdf } from '../utils/pdfExport';
 import {
   X,
   User,
@@ -12,7 +15,9 @@ import {
   CheckCircle2,
   Filter,
   Layers,
-  Sparkles
+  Sparkles,
+  Download,
+  FileText
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -39,7 +44,10 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
   startDate,
   endDate
 }) => {
+  const { addNotification } = useApp();
   const [filterStatus, setFilterStatus] = useState<string>('all');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const printableRef = useRef<HTMLDivElement>(null);
 
   // Filter records specifically for this student and optional date range
   const studentRecords = useMemo(() => {
@@ -82,7 +90,8 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
     const rows = studentRecords.map(r => {
       const stObj = statuses.find(s => s.code === r.status);
       return {
-        'วันที่': r.date,
+        'วันที่ (วัน/ด./ป.)': formatThaiSlashDate(r.date),
+        'วันที่ (YYYY-MM-DD)': r.date,
         'เวลาที่บันทึก': r.timestamp || '-',
         'สถานะเช็กชื่อ': r.status,
         'ความหมาย': stObj?.label || r.status,
@@ -93,7 +102,44 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'ประวัติการเข้าเรียน');
-    XLSX.writeFile(wb, `ArtRoll_Attendance_${student.studentNumber}_${student.name}.xlsx`);
+    const fileName = `ArtRoll_Attendance_${student.studentNumber}_${student.name}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
+  };
+
+  const handleExportStudentPdf = async () => {
+    if (!student || !printableRef.current) return;
+    try {
+      setIsExportingPdf(true);
+      addNotification('กำลังสร้าง PDF', 'กำลังประมวลผลประวัติเวลาเรียนสำหรับดาวน์โหลด...', 'info');
+
+      // Temporarily show the printable container
+      printableRef.current.style.display = 'block';
+      printableRef.current.classList.remove('hidden');
+
+      const fileName = `ArtRoll_Attendance_${student.studentNumber}_${student.name}.pdf`;
+      await exportElementToPdf(printableRef.current, {
+        orientation: 'portrait',
+        filename: fileName,
+        title: `ประวัติการเข้าเรียน - ${student.name}`,
+        subtitle: `โรงเรียน ${schoolName} | ห้องเรียน ${className}`
+      });
+
+      // Restore hidden display
+      printableRef.current.style.display = 'none';
+      printableRef.current.classList.add('hidden');
+      addNotification('ส่งออก PDF สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
+    } catch (error) {
+      console.error('Export Student PDF error:', error);
+      if (printableRef.current) {
+        printableRef.current.style.display = 'none';
+        printableRef.current.classList.add('hidden');
+      }
+      addNotification('สร้าง PDF ล้มเหลว', 'กำลังเปิดหน้าต่างพิมพ์เอกสารแทน...', 'error');
+      handlePrintStudent();
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   const handlePrintStudent = () => {
@@ -110,7 +156,7 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
         return `
           <tr style="background:${bg};">
             <td style="border:1px solid #9ca3af;padding:6px 8px;text-align:center;">${i + 1}</td>
-            <td style="border:1px solid #9ca3af;padding:6px 8px;font-weight:600;">${r.date}</td>
+            <td style="border:1px solid #9ca3af;padding:6px 8px;font-weight:700;">${formatThaiSlashDate(r.date)} <span style="font-size:10px;color:#6b7280;font-weight:normal;">(${r.date})</span></td>
             <td style="border:1px solid #9ca3af;padding:6px 8px;font-family:monospace;font-size:11px;">${r.timestamp || '-'}</td>
             <td style="border:1px solid #9ca3af;padding:6px 8px;text-align:center;font-weight:700;">${r.status}</td>
             <td style="border:1px solid #9ca3af;padding:6px 8px;">${stObj?.label || r.status}</td>
@@ -143,7 +189,7 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
           <div class="header">
             <h1>รายงานประวัติเวลาเรียนรายบุคคล (ทุกสถานะ)</h1>
             <p>โรงเรียน ${schoolName} | ห้องเรียน ${className}</p>
-            <p>ช่วงเวลา: ${startDate} ถึง ${endDate}</p>
+            <p>ช่วงเวลา: ${startDate ? formatThaiSlashDate(startDate) : '-'} ถึง ${endDate ? formatThaiSlashDate(endDate) : '-'}</p>
           </div>
           <div class="info-box">
             <p style="margin:2px 0;"><strong>ชื่อ-นามสกุล:</strong> ${student.name} &nbsp;&nbsp;|&nbsp;&nbsp; <strong>เลขที่:</strong> ${student.studentNumber} &nbsp;&nbsp;|&nbsp;&nbsp; <strong>รหัส:</strong> ${student.studentCode || '-'}</p>
@@ -154,7 +200,7 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
             <thead>
               <tr>
                 <th style="width:35px;">ลำดับ</th>
-                <th style="width:90px;">วันที่</th>
+                <th style="width:110px;">วันที่ (วัน/ด./ป.)</th>
                 <th style="width:80px;">เวลา</th>
                 <th style="width:60px;">สถานะ</th>
                 <th>คำอธิบาย</th>
@@ -323,18 +369,30 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
                 ))}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
                   onClick={handleExportStudentExcel}
-                  className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/20 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-white border border-white/20 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                  title="ส่งออกประวัติเป็นไฟล์ Excel"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" /> Excel
                 </button>
                 <button
                   type="button"
+                  disabled={isExportingPdf}
+                  onClick={handleExportStudentPdf}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#04281a] hover:bg-[#073d28] text-[#f3d375] border border-[#d4af37]/40 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
+                  title="ดาวน์โหลดประวัติเป็นไฟล์ PDF"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[#f3d375]" />
+                  {isExportingPdf ? 'สร้าง PDF...' : 'PDF'}
+                </button>
+                <button
+                  type="button"
                   onClick={handlePrintStudent}
-                  className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#d4af37] to-[#e5c158] text-[#02130c] text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#d4af37] to-[#e5c158] text-[#02130c] text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                  title="พิมพ์เอกสาร A4"
                 >
                   <Printer className="w-3.5 h-3.5" /> พิมพ์
                 </button>
@@ -347,7 +405,7 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="bg-[#021810] border-b border-[#d4af37]/25 text-[#d4af37] font-bold">
-                      <th className="py-2.5 px-3">วันที่</th>
+                      <th className="py-2.5 px-3">วันที่ (วัน/ด./ป.)</th>
                       <th className="py-2.5 px-3">เวลาที่เช็ก</th>
                       <th className="py-2.5 px-3 text-center">สถานะ</th>
                       <th className="py-2.5 px-3">คำอธิบาย</th>
@@ -366,9 +424,12 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
                         const stObj = statuses.find(s => s.code === r.status);
                         return (
                           <tr key={r.id} className="hover:bg-white/[0.03] transition-colors">
-                            <td className="py-2 px-3 font-semibold text-white flex items-center gap-1.5">
-                              <Calendar className="w-3.5 h-3.5 text-[#d4af37]" />
-                              {r.date}
+                            <td className="py-2 px-3 font-semibold text-white">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <Calendar className="w-3.5 h-3.5 text-[#d4af37]" />
+                                <span className="text-[#f3d375] font-black">{formatThaiSlashDate(r.date)}</span>
+                                <span className="text-[10px] text-gray-400 font-mono">({r.date})</span>
+                              </div>
                             </td>
                             <td className="py-2 px-3 text-gray-300 font-mono text-xs">
                               {r.timestamp || '-'}
@@ -409,6 +470,87 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
             >
               ปิด
             </button>
+          </div>
+
+          {/* Hidden Printable Container for High-Quality PDF Capture */}
+          <div
+            ref={printableRef}
+            className="hidden"
+            style={{
+              display: 'none',
+              backgroundColor: '#ffffff',
+              color: '#111827',
+              padding: '24px 30px',
+              width: '800px',
+              fontFamily: "'Sarabun', sans-serif"
+            }}
+          >
+            <div style={{ textAlign: 'center', borderBottom: '2px solid #111827', paddingBottom: '10px', marginBottom: '14px' }}>
+              <h2 style={{ fontSize: '18px', fontWeight: 800, margin: '0 0 4px 0', color: '#111827' }}>
+                รายงานประวัติเวลาเรียนรายบุคคล (ทุกสถานะ)
+              </h2>
+              <p style={{ fontSize: '12px', margin: '2px 0', color: '#374151' }}>
+                โรงเรียน {schoolName} | ห้องเรียน {className}
+              </p>
+              <p style={{ fontSize: '11px', margin: '2px 0', color: '#4b5563' }}>
+                ช่วงเวลา: {startDate ? formatThaiSlashDate(startDate) : '-'} ถึง {endDate ? formatThaiSlashDate(endDate) : '-'}
+              </p>
+            </div>
+
+            <div style={{ backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: '8px', padding: '10px 14px', marginBottom: '14px' }}>
+              <p style={{ margin: '2px 0', fontSize: '12px', color: '#111827' }}>
+                <strong>ชื่อ-นามสกุล:</strong> {student.name} &nbsp;&nbsp;|&nbsp;&nbsp; <strong>เลขที่:</strong> {student.studentNumber} &nbsp;&nbsp;|&nbsp;&nbsp; <strong>รหัส:</strong> {student.studentCode || '-'}
+              </p>
+              <p style={{ margin: '4px 0 2px 0', fontSize: '12px', color: '#111827' }}>
+                <strong>อัตราการเข้าเรียน:</strong> <span style={{ color: '#047857', fontWeight: 700 }}>{attendanceRate}%</span> ({presentDays}/{totalDays} วันที่ทำการบันทึก)
+              </p>
+              <div style={{ marginTop: '6px', fontSize: '11px' }}>
+                {statuses.map(st => (
+                  <span key={st.id} style={{ display: 'inline-block', padding: '2px 6px', margin: '2px', border: '1px solid #d1d5db', borderRadius: '4px', backgroundColor: '#f3f4f6', color: '#111827' }}>
+                    <strong>{st.code}</strong>: {statusCounts[st.code] || 0} วัน
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: '10px', fontSize: '11px' }}>
+              <thead>
+                <tr style={{ backgroundColor: '#111827', color: '#ffffff' }}>
+                  <th style={{ border: '1px solid #374151', padding: '5px', textAlign: 'center', width: '35px', color: '#ffffff' }}>ลำดับ</th>
+                  <th style={{ border: '1px solid #374151', padding: '5px', textAlign: 'left', width: '120px', color: '#ffffff' }}>วันที่ (วัน/ด./ป.)</th>
+                  <th style={{ border: '1px solid #374151', padding: '5px', textAlign: 'center', width: '80px', color: '#ffffff' }}>เวลา</th>
+                  <th style={{ border: '1px solid #374151', padding: '5px', textAlign: 'center', width: '60px', color: '#ffffff' }}>สถานะ</th>
+                  <th style={{ border: '1px solid #374151', padding: '5px', textAlign: 'left', color: '#ffffff' }}>คำอธิบาย</th>
+                  <th style={{ border: '1px solid #374151', padding: '5px', textAlign: 'left', color: '#ffffff' }}>หมายเหตุ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayedRecords.map((r, i) => {
+                  const stObj = statuses.find(s => s.code === r.status);
+                  return (
+                    <tr key={r.id || i} style={{ backgroundColor: i % 2 === 0 ? '#ffffff' : '#f9fafb' }}>
+                      <td style={{ border: '1px solid #9ca3af', padding: '5px', textAlign: 'center', color: '#111827' }}>{i + 1}</td>
+                      <td style={{ border: '1px solid #9ca3af', padding: '5px', fontWeight: 700, color: '#111827' }}>{formatThaiSlashDate(r.date)}</td>
+                      <td style={{ border: '1px solid #9ca3af', padding: '5px', textAlign: 'center', color: '#4b5563' }}>{r.timestamp || '-'}</td>
+                      <td style={{ border: '1px solid #9ca3af', padding: '5px', textAlign: 'center', fontWeight: 700, color: '#111827' }}>{r.status}</td>
+                      <td style={{ border: '1px solid #9ca3af', padding: '5px', color: '#111827' }}>{stObj?.label || r.status}</td>
+                      <td style={{ border: '1px solid #9ca3af', padding: '5px', color: '#4b5563' }}>{r.note || '-'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+
+            <div style={{ marginTop: '35px', display: 'flex', justifyContent: 'space-around', textAlign: 'center', fontSize: '11px', color: '#111827' }}>
+              <div>
+                <div style={{ width: '180px', borderBottom: '1px solid #9ca3af', margin: '0 auto 6px auto' }}></div>
+                <p style={{ margin: 0, color: '#111827' }}>ครูผู้สอนวิชาศิลปะ</p>
+              </div>
+              <div>
+                <div style={{ width: '180px', borderBottom: '1px solid #9ca3af', margin: '0 auto 6px auto' }}></div>
+                <p style={{ margin: 0, color: '#111827' }}>ผู้ปกครองนักเรียน</p>
+              </div>
+            </div>
           </div>
         </motion.div>
       </div>

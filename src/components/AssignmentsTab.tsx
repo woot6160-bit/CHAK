@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
 import { ArtAssignment, SubmissionGrade } from '../types';
 import { GradeSummaryModal } from './GradeSummaryModal';
+import * as XLSX from 'xlsx';
 import {
   Palette,
   Plus,
@@ -26,12 +27,17 @@ export const AssignmentsTab: React.FC = () => {
     assignments,
     grades,
     students,
+    schools,
+    classRooms,
     selectedSchoolId,
     selectedClassId,
+    setSelectedClassId,
+    setSelectedSchoolId,
     addAssignment,
     updateAssignment,
     deleteAssignment,
-    saveGrade
+    saveGrade,
+    addNotification
   } = useApp();
 
   const [activeAssignmentId, setActiveAssignmentId] = useState<string>('');
@@ -127,6 +133,42 @@ export const AssignmentsTab: React.FC = () => {
     setShowCreateModal(true);
   };
 
+  const handleExportAssignmentExcel = () => {
+    if (!activeAssignment) return;
+    const rows = classStudents.map(student => {
+      const grade = assignmentGradesMap.get(student.id);
+      const score = grade ? grade.score : 0;
+      const status = grade ? grade.status : 'pending';
+      const statusThai =
+        status === 'submitted' ? 'ส่งแล้ว (รอตรวจ)' :
+        status === 'graded' ? 'ตรวจแล้ว' :
+        status === 'late' ? 'ส่งช้า' :
+        status === 'missing' ? 'ไม่ส่ง' : 'ยังไม่ส่ง';
+
+      return {
+        'เลขที่': student.studentNumber,
+        'รหัสประจำตัว': student.studentCode || '-',
+        'ชื่อ-นามสกุล': student.name,
+        'ชิ้นงาน': activeAssignment.title,
+        'หมวดหมู่': activeAssignment.category,
+        'สถานะการส่ง': statusThai,
+        'คะแนนที่ได้': score,
+        'คะแนนเต็ม': activeAssignment.maxScore,
+        'ร้อยละ (%)': activeAssignment.maxScore > 0 ? `${((score / activeAssignment.maxScore) * 100).toFixed(1)}%` : '0%',
+        'ข้อเสนอแนะ': grade?.feedback || '-'
+      };
+    });
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'คะแนนชิ้นงาน');
+
+    const cleanTitle = activeAssignment.title.replace(/[\/\\?%*:|"<>]/g, '_');
+    const fileName = `ArtRoll_คะแนน_${cleanTitle}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    XLSX.writeFile(wb, fileName);
+    addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
+  };
+
   // Score change handler
   const handleScoreChange = async (studentId: string, newScore: number) => {
     if (!activeAssignment) return;
@@ -210,7 +252,27 @@ export const AssignmentsTab: React.FC = () => {
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
+            {/* Classroom Selector */}
+            <div className="flex items-center gap-1.5 bg-[#02140d]/90 px-3 py-2 rounded-2xl border border-[#d4af37]/35 shadow-inner text-xs">
+              <span className="text-[#d4af37] font-bold">ห้องเรียน:</span>
+              <select
+                id="assignments-class-select"
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="bg-transparent text-[#fcfbf7] font-bold outline-none cursor-pointer text-xs"
+              >
+                {classRooms
+                  .filter(c => !selectedSchoolId || c.schoolId === selectedSchoolId)
+                  .map(c => (
+                    <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
             <button
+              id="btn-open-grade-summary-modal"
               onClick={() => setShowGradeSummaryModal(true)}
               className="px-4 py-2.5 bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] text-white text-xs sm:text-sm font-bold rounded-2xl shadow-lg shadow-[#10b981]/25 hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
             >
@@ -281,6 +343,14 @@ export const AssignmentsTab: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportAssignmentExcel}
+                className="px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-[#04281a] hover:bg-[#073d28] text-xs text-white transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-sm"
+                title="ส่งออกคะแนนชิ้นงานนี้เป็น Excel"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-400" /> ส่งออก Excel
+              </button>
               <button
                 onClick={() => openEditModal(activeAssignment)}
                 className="px-3 py-1.5 rounded-xl border border-white/15 bg-white/[0.04] text-xs text-gray-200 hover:text-white hover:border-[#d4af37]/50 transition-all flex items-center gap-1 cursor-pointer active:scale-95"

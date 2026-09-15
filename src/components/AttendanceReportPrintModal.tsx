@@ -2,6 +2,7 @@ import React, { useState, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Student, AttendanceStatusConfig } from '../types';
+import { formatThaiSlashDate } from '../utils/dateUtils';
 import {
   Printer,
   Download,
@@ -18,7 +19,7 @@ import {
   Layers,
   FileSpreadsheet
 } from 'lucide-react';
-import html2canvas from 'html2canvas';
+import html2canvas from 'html2canvas-pro';
 import jsPDF from 'jspdf';
 
 interface StudentReportItem {
@@ -31,6 +32,7 @@ interface StudentReportItem {
   leaveCount: number;
   attendancePct: number;
   totalScore: number;
+  attendedDatesFormatted?: string[];
 }
 
 interface AttendanceReportPrintModalProps {
@@ -66,6 +68,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
 }) => {
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('landscape');
   const [showScoreColumn, setShowScoreColumn] = useState<boolean>(true);
+  const [showAttendedDatesColumn, setShowAttendedDatesColumn] = useState<boolean>(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [printStatusNotice, setPrintStatusNotice] = useState<string | null>(null);
   const [customAcademicYear, setCustomAcademicYear] = useState('ปีการศึกษา 2568');
@@ -85,6 +88,10 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
         return `<td style="border:1px solid #6b7280;padding:5px 3px;text-align:center;font-size:10.5px;font-weight:${val > 0 ? '700' : '400'};color:${val > 0 ? '#111827' : '#9ca3af'};">${val}</td>`;
       }).join('');
 
+      const attendedDatesCell = showAttendedDatesColumn
+        ? `<td style="border:1px solid #6b7280;padding:4px 5px;text-align:left;font-size:9.5px;color:#064e3b;">${(d.attendedDatesFormatted || []).join(', ') || '-'}</td>`
+        : '';
+
       const scoreCell = showScoreColumn
         ? `<td style="border:1px solid #6b7280;padding:5px 4px;text-align:right;font-size:10.5px;font-weight:700;color:#78350f;">${d.totalScore}/${totalMaxScore}</td>`
         : '';
@@ -96,6 +103,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
           <td style="border:1px solid #6b7280;padding:5px 3px;text-align:center;font-size:10.5px;font-weight:700;">${d.student.studentNumber}</td>
           <td style="border:1px solid #6b7280;padding:5px 3px;font-family:monospace;font-size:10px;text-align:center;">${d.student.studentCode || '-'}</td>
           <td style="border:1px solid #6b7280;padding:5px 6px;text-align:left;font-size:11px;font-weight:600;">${d.student.name}</td>
+          ${attendedDatesCell}
           ${statusCells}
           <td style="border:1px solid #6b7280;padding:5px 3px;text-align:center;font-size:10.5px;font-weight:700;color:${d.attendancePct >= 80 ? '#047857' : '#b91c1c'};">${d.attendancePct}%</td>
           ${scoreCell}
@@ -186,7 +194,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
         <div class="header">
           <h1>${reportTitle}</h1>
           <p>โรงเรียน ${schoolName} | ห้องเรียน ${className} | ${customAcademicYear}</p>
-          <p>ช่วงเวลาที่ประเมิน: ${startDate} ถึง ${endDate} (รวม ${datesInRange.length} วันที่มีการจัดการเรียนรู้ | นักเรียน ${studentReportData.length} คน)</p>
+          <p>ช่วงเวลาที่ประเมิน: ${formatThaiSlashDate(startDate)} ถึง ${formatThaiSlashDate(endDate)} (รวม ${datesInRange.length} วันที่มีการจัดการเรียนรู้ | นักเรียน ${studentReportData.length} คน)</p>
         </div>
 
         <table>
@@ -195,6 +203,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
               <th style="width:32px;">เลขที่</th>
               <th style="width:55px;">รหัส</th>
               <th>ชื่อ - นามสกุล</th>
+              ${showAttendedDatesColumn ? '<th style="text-align:left;">วันที่เข้าเรียน (วัน/ด./ป.)</th>' : ''}
               ${statusHeaders}
               <th style="width:48px;">% มา</th>
               ${showScoreColumn ? '<th style="width:60px;">คะแนนรวม</th>' : ''}
@@ -204,7 +213,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
           <tbody>
             ${rows}
             <tr style="background:#e5e7eb;font-weight:bold;">
-              <td colspan="3" style="border:1px solid #6b7280;padding:5px 6px;text-align:right;font-size:11px;font-weight:800;">
+              <td colspan="${showAttendedDatesColumn ? 4 : 3}" style="border:1px solid #6b7280;padding:5px 6px;text-align:right;font-size:11px;font-weight:800;">
                 รวมจำนวนครั้งทั้งห้อง:
               </td>
               ${statusTotalsCells}
@@ -522,6 +531,17 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                 </button>
               </div>
 
+              {/* Toggle Attended Dates column */}
+              <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAttendedDatesColumn}
+                  onChange={(e) => setShowAttendedDatesColumn(e.target.checked)}
+                  className="rounded accent-[#d4af37]"
+                />
+                <span>แสดงวันที่เข้าเรียน (15/ก.ย./69)</span>
+              </label>
+
               {/* Toggle Score column */}
               <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none">
                 <input
@@ -575,7 +595,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                   โรงเรียน {schoolName} | ห้องเรียน {className} | {customAcademicYear}
                 </p>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  ช่วงเวลาที่ประเมิน: {startDate} ถึง {endDate} (รวม {datesInRange.length} วันที่มีการจัดการเรียนรู้ | นักเรียน {studentReportData.length} คน)
+                  ช่วงเวลาที่ประเมิน: <span className="font-bold text-gray-800">{formatThaiSlashDate(startDate)}</span> ถึง <span className="font-bold text-gray-800">{formatThaiSlashDate(endDate)}</span> (รวม {datesInRange.length} วันที่มีการจัดการเรียนรู้ | นักเรียน {studentReportData.length} คน)
                 </p>
               </div>
 
@@ -588,6 +608,12 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                       <th className="py-2 px-2 border border-emerald-900 text-center w-14">รหัส</th>
                       <th className="py-2 px-2.5 border border-emerald-900 min-w-[130px]">ชื่อ - นามสกุล</th>
                       
+                      {showAttendedDatesColumn && (
+                        <th className="py-2 px-2 border border-emerald-900 text-left min-w-[150px]">
+                          วันที่เข้าเรียน (วัน/ด./ป.)
+                        </th>
+                      )}
+
                       {/* Dynamic status columns */}
                       {statuses.map(st => (
                         <th
@@ -618,6 +644,27 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                         <td className="py-1.5 px-2.5 border border-gray-300 font-semibold text-gray-900 text-[11px]">
                           {d.student.name}
                         </td>
+
+                        {/* Attended Dates Column formatted as Thai slash (e.g. 15/ก.ย./69) */}
+                        {showAttendedDatesColumn && (
+                          <td className="py-1.5 px-2 border border-gray-300 text-left text-[10px]">
+                            {(d.attendedDatesFormatted && d.attendedDatesFormatted.length > 0) ? (
+                              <div className="flex flex-wrap gap-1 max-w-[220px]">
+                                {d.attendedDatesFormatted.map((dtStr, i) => (
+                                  <span
+                                    key={i}
+                                    className="inline-block px-1 py-0.5 rounded bg-emerald-50 text-emerald-900 border border-emerald-300 font-bold text-[9.5px] whitespace-nowrap"
+                                    title={`เข้าเรียนเมื่อ ${dtStr}`}
+                                  >
+                                    {dtStr}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-gray-400 italic text-[10px]">-</span>
+                            )}
+                          </td>
+                        )}
 
                         {/* Counts for each status */}
                         {statuses.map(st => {
@@ -658,7 +705,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
 
                     {/* Total Row */}
                     <tr className="total-row bg-gray-100 font-bold border-t-2 border-gray-800">
-                      <td colSpan={3} className="py-2 px-3 border border-gray-300 text-right text-[11px] font-black">
+                      <td colSpan={showAttendedDatesColumn ? 4 : 3} className="py-2 px-3 border border-gray-300 text-right text-[11px] font-black">
                         รวมจำนวนครั้งทั้งห้อง:
                       </td>
                       {statuses.map(st => (

@@ -151,8 +151,8 @@
 /* Print Friendly Styles for A4 Paper */
 @media print {
   @page {
-    size: auto;
-    margin: 8mm 10mm;
+    size: landscape;
+    margin: 6mm 8mm;
   }
   html, body {
     background: #ffffff !important;
@@ -180,12 +180,16 @@
     box-shadow: none !important;
     border: none !important;
   }
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
   table {
     border-collapse: collapse !important;
     width: 100% !important;
   }
   th, td {
-    border-color: #9ca3af !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   .page-break {
     page-break-after: always;

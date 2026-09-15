@@ -10,6 +10,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
   const navItems = [
     { id: 'attendance', label: 'เช็กชื่อ', icon: '📝' },
     { id: 'assignments', label: 'งาน/คะแนน', icon: '🎨' },
+    { id: 'term-daily', label: 'รายวัน/ปี', icon: '📅' },
     { id: 'summary', label: 'สรุปเทอม', icon: '📊' },
     { id: 'reports', label: 'รายงาน', icon: '📑' },
     { id: 'history', label: 'ประวัติ', icon: '⏳' },
@@ -18,7 +19,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
 
   return (
     <nav className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#03150e]/90 backdrop-blur-2xl border-t border-[#d4af37]/25 shadow-[0_-8px_30px_rgba(0,0,0,0.8)] safe-area-bottom">
-      <div className="grid grid-cols-6 gap-0.5 px-1 py-2">
+      <div className="grid grid-cols-7 gap-0.5 px-1 py-2">
         {navItems.map((item) => {
           const isActive = activeTab === item.id;
           return (
