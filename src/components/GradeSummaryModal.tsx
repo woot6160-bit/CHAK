@@ -38,6 +38,7 @@ import { playSuccessChime, triggerSaveConfetti } from '../utils/soundEffects';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas-pro';
+import { exportElementToPdf } from '../utils/pdfExport';
 import { NotificationDrawer } from './NotificationDrawer';
 
 interface GradeSummaryModalProps {
@@ -409,7 +410,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
     addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
   };
 
-  // Export Direct PDF (.pdf) using html2canvas & jsPDF with sanitized CSS
+  // Export Direct PDF (.pdf) using exportElementToPdf with sanitized CSS
   const handleExportPdf = async () => {
     const printElement = printRef.current;
     if (!printElement) return;
@@ -422,115 +423,19 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
       printElement.classList.remove('hidden');
       printElement.style.display = 'block';
 
-      const canvas = await html2canvas(printElement, {
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#ffffff',
-        onclone: (clonedDoc) => {
-          // Remove all style and link tags that might contain Tailwind v4 oklch color definitions
-          const existingStyles = clonedDoc.querySelectorAll('style, link[rel="stylesheet"]');
-          existingStyles.forEach(s => s.remove());
+      const classNameClean = (currentClass?.name || 'Class').replace(/[\/\\?%*:|"<>]/g, '_');
+      const fileName = `ArtRoll_รายงานคะแนน_${classNameClean}_${new Date().toISOString().split('T')[0]}.pdf`;
 
-          // Inject safe standalone CSS with standard hex/rgb colors only
-          const cleanStyle = clonedDoc.createElement('style');
-          cleanStyle.innerHTML = `
-            * {
-              box-sizing: border-box !important;
-              font-family: 'Sarabun', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-              color: #111827 !important;
-            }
-            .print-a4-page {
-              display: block !important;
-              visibility: visible !important;
-              background-color: #ffffff !important;
-              color: #111827 !important;
-              padding: 24px !important;
-              width: 1050px !important;
-              margin: 0 auto !important;
-            }
-            .text-center { text-align: center !important; }
-            .text-left { text-align: left !important; }
-            .text-right { text-align: right !important; }
-            .font-bold { font-weight: 700 !important; }
-            .font-semibold { font-weight: 600 !important; }
-            .font-black { font-weight: 900 !important; }
-            .font-mono { font-family: monospace !important; }
-            .text-xl { font-size: 18px !important; line-height: 24px !important; }
-            .text-sm { font-size: 12px !important; line-height: 16px !important; }
-            .text-xs { font-size: 10px !important; line-height: 14px !important; }
-            .mt-1 { margin-top: 4px !important; }
-            .mt-4 { margin-top: 14px !important; }
-            .mt-8 { margin-top: 24px !important; }
-            .mb-2 { margin-bottom: 6px !important; }
-            .pb-4 { padding-bottom: 12px !important; }
-            .pt-4 { padding-top: 12px !important; }
-            .border-b-2 { border-bottom: 2px solid #111827 !important; }
-            .border-b { border-bottom: 1px solid #9ca3af !important; }
-            .border-t { border-top: 1px solid #9ca3af !important; }
-            table {
-              border-collapse: collapse !important;
-              width: 100% !important;
-              margin-top: 8px !important;
-            }
-            th, td {
-              border: 1px solid #9ca3af !important;
-              padding: 5px 3px !important;
-              text-align: center !important;
-              font-size: 9.5px !important;
-            }
-            th {
-              background-color: #f3f4f6 !important;
-              font-weight: 700 !important;
-            }
-            tr:nth-child(even) td {
-              background-color: #f9fafb !important;
-            }
-            .grid {
-              display: flex !important;
-              justify-content: space-around !important;
-              margin-top: 20px !important;
-            }
-            .w-48 {
-              width: 170px !important;
-              border-bottom: 1px solid #9ca3af !important;
-              margin: 0 auto 6px auto !important;
-            }
-          `;
-          clonedDoc.head.appendChild(cleanStyle);
-
-          const clonedTarget = clonedDoc.querySelector('.print-a4-page') as HTMLElement;
-          if (clonedTarget) {
-            clonedTarget.style.display = 'block';
-            clonedTarget.style.visibility = 'visible';
-          }
-        }
+      await exportElementToPdf(printElement, {
+        orientation: 'landscape',
+        filename: fileName,
+        title: reportTitle
       });
 
       // Restore hidden state
       printElement.style.display = '';
       printElement.classList.add('hidden');
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const pdf = new jsPDF({
-        orientation: 'landscape',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      const imgWidth = canvas.width;
-      const imgHeight = canvas.height;
-      const ratio = Math.min((pdfWidth - 10) / imgWidth, (pdfHeight - 15) / imgHeight);
-      const imgX = (pdfWidth - imgWidth * ratio) / 2;
-      const imgY = 8;
-
-      pdf.addImage(imgData, 'JPEG', imgX, imgY, imgWidth * ratio, imgHeight * ratio);
-
-      const classNameClean = (currentClass?.name || 'Class').replace(/[\/\\?%*:|"<>]/g, '_');
-      const fileName = `ArtRoll_รายงานคะแนน_${classNameClean}_${new Date().toISOString().split('T')[0]}.pdf`;
-      pdf.save(fileName);
       addNotification('ส่งออก PDF สำเร็จ', `ดาวน์โหลดไฟล์ PDF ${fileName} เรียบร้อยแล้ว`, 'success');
     } catch (error) {
       console.error('PDF export error:', error);

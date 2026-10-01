@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import html2canvas from 'html2canvas-pro';
 import jsPDF from 'jspdf';
+import { exportElementToPdf } from '../utils/pdfExport';
 
 interface StudentReportItem {
   student: Student;
@@ -33,6 +34,7 @@ interface StudentReportItem {
   attendancePct: number;
   totalScore: number;
   attendedDatesFormatted?: string[];
+  absentDatesFormatted?: string[];
 }
 
 interface AttendanceReportPrintModalProps {
@@ -69,6 +71,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
   const [orientation, setOrientation] = useState<'portrait' | 'landscape'>('landscape');
   const [showScoreColumn, setShowScoreColumn] = useState<boolean>(true);
   const [showAttendedDatesColumn, setShowAttendedDatesColumn] = useState<boolean>(true);
+  const [showAbsentDatesColumn, setShowAbsentDatesColumn] = useState<boolean>(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [printStatusNotice, setPrintStatusNotice] = useState<string | null>(null);
   const [customAcademicYear, setCustomAcademicYear] = useState('ปีการศึกษา 2568');
@@ -92,6 +95,10 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
         ? `<td style="border:1px solid #6b7280;padding:4px 5px;text-align:left;font-size:9.5px;color:#064e3b;">${(d.attendedDatesFormatted || []).join(', ') || '-'}</td>`
         : '';
 
+      const absentDatesCell = showAbsentDatesColumn
+        ? `<td style="border:1px solid #6b7280;padding:4px 5px;text-align:left;font-size:9.5px;color:#9f1239;">${(d.absentDatesFormatted || []).join(', ') || 'มาครบทุกวัน'}</td>`
+        : '';
+
       const scoreCell = showScoreColumn
         ? `<td style="border:1px solid #6b7280;padding:5px 4px;text-align:right;font-size:10.5px;font-weight:700;color:#78350f;">${d.totalScore}/${totalMaxScore}</td>`
         : '';
@@ -103,6 +110,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
           <td style="border:1px solid #6b7280;padding:5px 3px;text-align:center;font-size:10.5px;font-weight:700;">${d.student.studentNumber}</td>
           <td style="border:1px solid #6b7280;padding:5px 3px;font-family:monospace;font-size:10px;text-align:center;">${d.student.studentCode || '-'}</td>
           <td style="border:1px solid #6b7280;padding:5px 6px;text-align:left;font-size:11px;font-weight:600;">${d.student.name}</td>
+          ${absentDatesCell}
           ${attendedDatesCell}
           ${statusCells}
           <td style="border:1px solid #6b7280;padding:5px 3px;text-align:center;font-size:10.5px;font-weight:700;color:${d.attendancePct >= 80 ? '#047857' : '#b91c1c'};">${d.attendancePct}%</td>
@@ -249,7 +257,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
     `;
   };
 
-  // Method 1: Export to PDF via html2canvas + jsPDF (Guaranteed to work 100% inside iframes)
+  // Method 1: Export to PDF via exportElementToPdf (Guaranteed high fidelity, no oklch crash)
   const handleExportPdf = async () => {
     const element = printAreaRef.current;
     if (!element) return;
@@ -258,127 +266,14 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
       setIsExportingPdf(true);
       setPrintStatusNotice('กำลังจัดเตรียมหน้ากระดาษ A4 เพื่อสร้างไฟล์ PDF...');
 
-      const isLandscape = orientation === 'landscape';
-
-      const canvas = await html2canvas(element, {
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        backgroundColor: '#ffffff',
-        onclone: (clonedDoc) => {
-          // Remove all Tailwind v4 styles that may use oklch colors
-          const existingStyles = clonedDoc.querySelectorAll('style, link[rel="stylesheet"]');
-          existingStyles.forEach(s => s.remove());
-
-          const cleanStyle = clonedDoc.createElement('style');
-          cleanStyle.innerHTML = `
-            * {
-              box-sizing: border-box !important;
-              font-family: 'Sarabun', 'Noto Sans Thai', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
-            }
-            .a4-container {
-              display: block !important;
-              background-color: #ffffff !important;
-              color: #111827 !important;
-              padding: 24px 30px !important;
-              width: ${isLandscape ? '1120px' : '820px'} !important;
-              margin: 0 auto !important;
-            }
-            .doc-header {
-              text-align: center !important;
-              margin-bottom: 12px !important;
-              border-bottom: 2px solid #1f2937 !important;
-              padding-bottom: 8px !important;
-            }
-            .doc-header h2 {
-              margin: 0 0 4px 0 !important;
-              font-size: 18px !important;
-              font-weight: 800 !important;
-              color: #111827 !important;
-            }
-            .doc-header p {
-              margin: 2px 0 !important;
-              font-size: 11px !important;
-              color: #374151 !important;
-            }
-            .text-center { text-align: center !important; }
-            .text-left { text-align: left !important; }
-            .text-right { text-align: right !important; }
-            .font-bold { font-weight: 700 !important; }
-            .font-black { font-weight: 900 !important; }
-            .font-mono { font-family: monospace !important; }
-            table {
-              border-collapse: collapse !important;
-              width: 100% !important;
-              margin-top: 8px !important;
-            }
-            th, td {
-              border: 1px solid #4b5563 !important;
-              padding: 5px 3px !important;
-              font-size: 10.5px !important;
-            }
-            th {
-              background-color: #064e3b !important;
-              color: #ffffff !important;
-              font-weight: 700 !important;
-              text-align: center !important;
-            }
-            th span, th p, th div {
-              color: #ffffff !important;
-            }
-            td {
-              color: #111827 !important;
-            }
-            tr:nth-child(even) td {
-              background-color: #f9fafb !important;
-            }
-            .total-row td {
-              background-color: #e5e7eb !important;
-              font-weight: 800 !important;
-              color: #111827 !important;
-            }
-            .signatures-block {
-              display: flex !important;
-              justify-content: space-around !important;
-              margin-top: 25px !important;
-              text-align: center !important;
-            }
-            .sig-bar {
-              width: 180px !important;
-              border-bottom: 1px solid #9ca3af !important;
-              margin: 0 auto 6px auto !important;
-            }
-          `;
-          clonedDoc.head.appendChild(cleanStyle);
-
-          const target = clonedDoc.querySelector('.a4-container') as HTMLElement;
-          if (target) {
-            target.style.display = 'block';
-            target.style.backgroundColor = '#ffffff';
-          }
-        }
-      });
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const pdf = new jsPDF({
-        orientation: isLandscape ? 'landscape' : 'portrait',
-        unit: 'mm',
-        format: 'a4'
-      });
-
-      const pdfWidth = pdf.internal.pageSize.getWidth();
-      const pdfHeight = pdf.internal.pageSize.getHeight();
-      const imgWidth = canvas.width;
-      const imgHeight = canvas.height;
-      const ratio = Math.min((pdfWidth - 16) / imgWidth, (pdfHeight - 20) / imgHeight);
-      const imgX = (pdfWidth - imgWidth * ratio) / 2;
-      const imgY = 10;
-
-      pdf.addImage(imgData, 'JPEG', imgX, imgY, imgWidth * ratio, imgHeight * ratio);
-
       const cleanClass = (className || 'Class').replace(/[\/\\?%*:|"<>]/g, '_');
       const filename = `ArtRoll_รายงานการเข้าเรียน_${cleanClass}_${startDate}_ถึง_${endDate}.pdf`;
-      pdf.save(filename);
+
+      await exportElementToPdf(element, {
+        orientation,
+        filename,
+        title: reportTitle
+      });
 
       setPrintStatusNotice(`ดาวน์โหลดไฟล์ PDF เรียบร้อย: ${filename}`);
       setTimeout(() => setPrintStatusNotice(null), 5000);
@@ -531,6 +426,17 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                 </button>
               </div>
 
+              {/* Toggle Absent Dates column */}
+              <label className="flex items-center gap-1.5 text-xs text-rose-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showAbsentDatesColumn}
+                  onChange={(e) => setShowAbsentDatesColumn(e.target.checked)}
+                  className="rounded accent-rose-500"
+                />
+                <span>เฉพาะวันที่ไม่มาเรียน</span>
+              </label>
+
               {/* Toggle Attended Dates column */}
               <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none">
                 <input
@@ -608,6 +514,12 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                       <th className="py-2 px-2 border border-emerald-900 text-center w-14">รหัส</th>
                       <th className="py-2 px-2.5 border border-emerald-900 min-w-[130px]">ชื่อ - นามสกุล</th>
                       
+                      {showAbsentDatesColumn && (
+                        <th className="py-2 px-2 border border-emerald-900 text-left min-w-[140px] bg-rose-950 text-rose-200">
+                          เฉพาะวันที่ไม่มาเรียน
+                        </th>
+                      )}
+
                       {showAttendedDatesColumn && (
                         <th className="py-2 px-2 border border-emerald-900 text-left min-w-[150px]">
                           วันที่เข้าเรียน (วัน/ด./ป.)
@@ -644,6 +556,27 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                         <td className="py-1.5 px-2.5 border border-gray-300 font-semibold text-gray-900 text-[11px]">
                           {d.student.name}
                         </td>
+
+                        {/* Absent Dates Column */}
+                        {showAbsentDatesColumn && (
+                          <td className="py-1.5 px-2 border border-gray-300 text-left text-[10px]">
+                            {(d.absentDatesFormatted && d.absentDatesFormatted.length > 0) ? (
+                              <div className="flex flex-wrap gap-1 max-w-[220px]">
+                                {d.absentDatesFormatted.map((dtStr, i) => (
+                                  <span
+                                    key={i}
+                                    className="inline-block px-1 py-0.5 rounded bg-rose-50 text-rose-900 border border-rose-300 font-bold text-[9.5px] whitespace-nowrap"
+                                    title={`ไม่มาเรียน: ${dtStr}`}
+                                  >
+                                    {dtStr}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <span className="text-emerald-700 font-bold text-[10px]">มาครบทุกวัน</span>
+                            )}
+                          </td>
+                        )}
 
                         {/* Attended Dates Column formatted as Thai slash (e.g. 15/ก.ย./69) */}
                         {showAttendedDatesColumn && (

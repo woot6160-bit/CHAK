@@ -130,6 +130,12 @@ export const ReportsTab: React.FC = () => {
       const attendedDates = attendedRecords.map(r => r.date);
       const attendedDatesFormatted = attendedRecords.map(r => formatThaiSlashDate(r.date));
 
+      // Absent records (not 'มา', 'ซ้อม', 'On Hand')
+      const absentRecords = studentRangeRecords
+        .filter(r => r.status !== 'มา' && r.status !== 'ซ้อม' && r.status !== 'On Hand')
+        .sort((a, b) => (a.date > b.date ? 1 : -1));
+      const absentDatesFormatted = absentRecords.map(r => `${formatThaiSlashDate(r.date)} (${r.status})`);
+
       // Present-equivalent statuses
       const presentCount = (countsByStatus['มา'] || 0) + (countsByStatus['ซ้อม'] || 0) + (countsByStatus['On Hand'] || 0);
       const absentCount = (countsByStatus['ขาด'] || 0) + (countsByStatus['หลบ'] || 0);

@@ -51,7 +51,8 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
   const navItems = [
     { id: 'attendance', label: 'เช็กชื่อ', icon: '📝' },
     { id: 'assignments', label: 'งาน / คะแนน', icon: '🎨' },
-    { id: 'term-daily', label: 'บันทึกรายวัน/เทอม/ปี', icon: '📅' },
+    { id: 'pp5-grade', label: 'ตารางคะแนน ปพ.5', icon: '📋' },
+    { id: 'term-daily', label: 'บันทึกเวลาเรียน ปพ.5', icon: '📅' },
     { id: 'summary', label: 'สรุปเทอม', icon: '📊' },
     { id: 'reports', label: 'รายงาน', icon: '📑' },
     { id: 'history', label: 'ประวัติ', icon: '⏳' },

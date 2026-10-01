@@ -82,6 +82,9 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
   // Filtered by selected status
   const displayedRecords = useMemo(() => {
     if (filterStatus === 'all') return studentRecords;
+    if (filterStatus === 'absent_only') {
+      return studentRecords.filter(r => r.status !== 'มา' && r.status !== 'ซ้อม' && r.status !== 'On Hand');
+    }
     return studentRecords.filter(r => r.status === filterStatus);
   }, [studentRecords, filterStatus]);
 
@@ -353,6 +356,17 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
                   }`}
                 >
                   ทั้งหมด ({studentRecords.length})
+                </button>
+                <button
+                  onClick={() => setFilterStatus(filterStatus === 'absent_only' ? 'all' : 'absent_only')}
+                  className={`px-3 py-1 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    filterStatus === 'absent_only'
+                      ? 'bg-rose-600 text-white border-rose-400 shadow-md font-black'
+                      : 'bg-rose-950/40 text-rose-300 border-rose-500/30 hover:border-rose-400'
+                  }`}
+                  title="กรองเฉพาะวันที่ไม่มาเรียน (ขาด / ลา / สาย / ป่วย)"
+                >
+                  🚫 เฉพาะวันที่ไม่มาเรียน ({totalDays - presentDays})
                 </button>
                 {statuses.map(st => (
                   <button

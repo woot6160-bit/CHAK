@@ -7,6 +7,7 @@ import { AssignmentsTab } from './components/AssignmentsTab';
 import { SummaryTab } from './components/SummaryTab';
 import { ReportsTab } from './components/ReportsTab';
 import { TermDailyAttendanceTab } from './components/TermDailyAttendanceTab';
+import { PP5CourseGradeReport } from './components/PP5CourseGradeReport';
 import { HistoryTab } from './components/HistoryTab';
 import { ManageTab } from './components/ManageTab';
 import { ToastContainer } from './components/ToastContainer';
@@ -44,6 +45,7 @@ export function AppContent() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 relative z-10">
         {activeTab === 'attendance' && <AttendanceTab />}
         {activeTab === 'assignments' && <AssignmentsTab />}
+        {activeTab === 'pp5-grade' && <PP5CourseGradeReport />}
         {activeTab === 'term-daily' && <TermDailyAttendanceTab />}
         {activeTab === 'summary' && <SummaryTab />}
         {activeTab === 'reports' && <ReportsTab />}

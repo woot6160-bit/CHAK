@@ -9,7 +9,9 @@ import {
   getThaiDateComponents,
   getAcademicYearDateRange,
   getAcademicYearFromDate,
-  getTermFromDate
+  getTermFromDate,
+  THAI_FULL_MONTHS,
+  THAI_SHORT_MONTHS
 } from '../utils/dateUtils';
 import {
   Calendar,
@@ -39,6 +41,10 @@ import {
   FileSpreadsheet,
   FileText,
   Settings2,
+  GraduationCap,
+  Sliders,
+  CheckSquare,
+  FileCheck,
   X
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -48,6 +54,9 @@ export const TermDailyAttendanceTab: React.FC = () => {
   const {
     students,
     attendanceRecords,
+    assignments,
+    grades,
+    examRecords,
     selectedSchoolId,
     selectedClassId,
     setSelectedSchoolId,
@@ -161,11 +170,47 @@ export const TermDailyAttendanceTab: React.FC = () => {
   const [selectedStudentForDetail, setSelectedStudentForDetail] = useState<Student | null>(null);
   const [copiedStudentId, setCopiedStudentId] = useState<string | null>(null);
   const [teacherName, setTeacherName] = useState('ครูผู้สอนวิชาศิลปะ');
-  const [principalName, setPrincipalName] = useState('หัวหน้าฝ่ายวิชาการ / ผู้อำนวยการ');
+  const [academicHeadName, setAcademicHeadName] = useState('หัวหน้าฝ่ายวิชาการ / หัวหน้ากลุ่มสาระฯ');
+  const [principalName, setPrincipalName] = useState('ผู้อำนวยการโรงเรียน');
   const [compactColumnWidth, setCompactColumnWidth] = useState(true);
-  // View mode: 'only-dates' (เน้นเฉพาะวันที่เข้าเรียนตามที่ผู้ใช้ต้องการ) vs 'full' (แสดงสรุปผลด้วย)
-  const [viewMode, setViewMode] = useState<'only-dates' | 'full'>('only-dates');
+  
+  // View mode: 'pp5' (แบบ ปพ.5 มาตรฐาน ช่องใหญ่จัดกลุ่มเดือน + สรุปเวลาเรียน + ประเมินผล) vs 'only-dates' vs 'absent-dates' vs 'full'
+  const [viewMode, setViewMode] = useState<'pp5' | 'only-dates' | 'absent-dates' | 'full'>('pp5');
+  const [showAbsentDatesColumn, setShowAbsentDatesColumn] = useState<boolean>(true);
   const [showStudentCode, setShowStudentCode] = useState<boolean>(false);
+  const [showPp5Header, setShowPp5Header] = useState<boolean>(true);
+  const [showPp5Grades, setShowPp5Grades] = useState<boolean>(true);
+  const [showPp5SummaryBox, setShowPp5SummaryBox] = useState<boolean>(true);
+  const [showEditPp5Modal, setShowEditPp5Modal] = useState<boolean>(false);
+
+  // Curriculum & Course info for official ปพ.5 form
+  const [courseInfo, setCourseInfo] = useState(() => {
+    try {
+      const saved = localStorage.getItem('artroll_pp5_course_info');
+      if (saved) {
+        return JSON.parse(saved);
+      }
+    } catch (e) {
+      console.warn('Error reading course info:', e);
+    }
+    return {
+      learningArea: 'กลุ่มสาระการเรียนรู้ศิลปะ',
+      courseCode: 'ศ21101',
+      courseName: 'ศิลปะ (ทัศนศิลป์ 1)',
+      totalHours: 40,
+      credit: '1.0 หน่วยกิต',
+      minAttendancePct: 80
+    };
+  });
+
+  const saveCourseInfo = (info: typeof courseInfo) => {
+    setCourseInfo(info);
+    try {
+      localStorage.setItem('artroll_pp5_course_info', JSON.stringify(info));
+    } catch (e) {
+      console.warn('Error saving course info:', e);
+    }
+  };
 
   // Compute effective date range based on term selection
   const effectiveRange = useMemo(() => {
@@ -207,12 +252,26 @@ export const TermDailyAttendanceTab: React.FC = () => {
     return Array.from(set).sort();
   }, [rangeRecords]);
 
+  // Active dates based on viewMode (focuses on dates with absences when in 'absent-dates' mode)
+  const activeDatesInRange = useMemo(() => {
+    if (viewMode === 'absent-dates') {
+      const datesWithAbsence = datesInRange.filter(dt => {
+        return rangeRecords.some(r => r.date === dt && r.status !== 'มา' && r.status !== 'ซ้อม' && r.status !== 'On Hand');
+      });
+      return datesWithAbsence.length > 0 ? datesWithAbsence : datesInRange;
+    }
+    return datesInRange;
+  }, [datesInRange, viewMode, rangeRecords]);
+
   // Term 1 & Term 2 distinct ranges for comparison mode
   const term1Range = useMemo(() => getAcademicYearDateRange(selectedAcademicYear, '1'), [selectedAcademicYear]);
   const term2Range = useMemo(() => getAcademicYearDateRange(selectedAcademicYear, '2'), [selectedAcademicYear]);
 
-  // Aggregated data per student
+  // Aggregated data per student with attendance & official ปพ.5 grades
   const studentData = useMemo(() => {
+    const classAssignments = assignments.filter(a => a.classId === selectedClassId);
+    const totalMaxAssignmentScore = classAssignments.reduce((acc, a) => acc + (a.maxScore || 10), 0);
+
     return classStudents.map(student => {
       const studentRangeRecords = rangeRecords.filter(r => r.studentId === student.id);
       
@@ -235,12 +294,57 @@ export const TermDailyAttendanceTab: React.FC = () => {
       const attendedDates = attendedRecords.map(r => r.date);
       const attendedDatesFormatted = attendedRecords.map(r => formatThaiSlashDate(r.date));
 
+      // Absent / non-attending records (ขาด, หลบ, ลา, ป่วย, สาย, ฝาก)
+      const absentRecords = studentRangeRecords
+        .filter(r => r.status !== 'มา' && r.status !== 'ซ้อม' && r.status !== 'On Hand')
+        .sort((a, b) => (a.date > b.date ? 1 : -1));
+
+      const absentDates = absentRecords.map(r => r.date);
+      const absentDatesFormatted = absentRecords.map(r => `${formatThaiSlashDate(r.date)} (${r.status})`);
+
       const presentCount = (countsByStatus['มา'] || 0) + (countsByStatus['ซ้อม'] || 0) + (countsByStatus['On Hand'] || 0);
       const absentCount = (countsByStatus['ขาด'] || 0) + (countsByStatus['หลบ'] || 0);
       const lateCount = countsByStatus['สาย'] || 0;
       const leaveCount = (countsByStatus['ลา'] || 0) + (countsByStatus['ฝาก'] || 0);
       const totalRecorded = studentRangeRecords.length;
       const attendancePct = totalRecorded > 0 ? Math.round((presentCount / totalRecorded) * 100) : 0;
+      const isAttendancePassed = attendancePct >= (courseInfo.minAttendancePct || 80);
+
+      // ปพ.5 Grades calculation
+      const studentGrades = grades.filter(g => g.studentId === student.id);
+      let earnedAssignmentScore = 0;
+      classAssignments.forEach(a => {
+        const g = studentGrades.find(gr => gr.assignmentId === a.id);
+        if (g) earnedAssignmentScore += (g.score || 0);
+      });
+
+      // Exam record for this student
+      const exam = examRecords.find(e => e.studentId === student.id && e.classId === selectedClassId);
+      const midtermScore = exam?.midtermScore || 0;
+      const finalScore = exam?.finalScore || 0;
+      const affectiveScore = exam?.affectiveScore || 0;
+
+      // Classwork score scaled to 60 or total
+      const classworkScore = totalMaxAssignmentScore > 0
+        ? Math.round((earnedAssignmentScore / totalMaxAssignmentScore) * 60)
+        : Math.min(60, Math.round(attendancePct * 0.6));
+
+      const examTotalScore = midtermScore + finalScore + affectiveScore;
+      let total100Score = classworkScore + examTotalScore;
+      if (total100Score > 100) total100Score = 100;
+
+      // Thai Ministry of Education Standard Grade calculation
+      let grade = '0';
+      if (total100Score >= 80) grade = '4.0';
+      else if (total100Score >= 75) grade = '3.5';
+      else if (total100Score >= 70) grade = '3.0';
+      else if (total100Score >= 65) grade = '2.5';
+      else if (total100Score >= 60) grade = '2.0';
+      else if (total100Score >= 55) grade = '1.5';
+      else if (total100Score >= 50) grade = '1.0';
+      else grade = '0';
+
+      const finalEvaluation = !isAttendancePassed ? 'มส.' : (total100Score >= 50 ? 'ผ่าน' : 'มผ.');
 
       // Stats specifically for Term 1
       const t1Records = attendanceRecords.filter(
@@ -272,12 +376,22 @@ export const TermDailyAttendanceTab: React.FC = () => {
         recordsByDate,
         attendedDates,
         attendedDatesFormatted,
+        absentRecords,
+        absentDates,
+        absentDatesFormatted,
         presentCount,
         absentCount,
         lateCount,
         leaveCount,
         totalRecorded,
         attendancePct,
+        isAttendancePassed,
+        classworkScore,
+        midtermScore,
+        finalScore,
+        total100Score,
+        grade,
+        finalEvaluation,
         // Term-specific metrics
         t1Present,
         t1Total,
@@ -290,7 +404,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
         yearPct
       };
     });
-  }, [classStudents, rangeRecords, statuses, attendanceRecords, selectedClassId, term1Range, term2Range]);
+  }, [classStudents, rangeRecords, statuses, attendanceRecords, selectedClassId, term1Range, term2Range, assignments, grades, examRecords, courseInfo]);
 
   // Filtered by Search Term
   const filteredStudents = useMemo(() => {
@@ -314,18 +428,26 @@ export const TermDailyAttendanceTab: React.FC = () => {
     let totalLate = 0;
     let totalLeave = 0;
     let passedCriteriaCount = 0;
+    let passedGradeCount = 0;
+    let totalAllScore = 0;
 
     studentData.forEach(d => {
       totalPresent += d.presentCount;
       totalAbsent += d.absentCount;
       totalLate += d.lateCount;
       totalLeave += d.leaveCount;
-      if (d.attendancePct >= 80) {
+      totalAllScore += d.total100Score;
+      if (d.isAttendancePassed) {
         passedCriteriaCount++;
+      }
+      if (d.finalEvaluation === 'ผ่าน') {
+        passedGradeCount++;
       }
     });
 
+    const failedAttendanceCount = totalStudents - passedCriteriaCount;
     const overallPct = totalCheckIns > 0 ? Math.round((totalPresent / totalCheckIns) * 100) : 0;
+    const averageScore = totalStudents > 0 ? Math.round(totalAllScore / totalStudents) : 0;
 
     // Daily count of present students for each date
     const presentByDate: Record<string, number> = {};
@@ -346,7 +468,10 @@ export const TermDailyAttendanceTab: React.FC = () => {
       totalLate,
       totalLeave,
       passedCriteriaCount,
+      failedAttendanceCount,
+      passedGradeCount,
       overallPct,
+      averageScore,
       presentByDate
     };
   }, [classStudents, datesInRange, rangeRecords, studentData]);
@@ -378,6 +503,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
         'เลขที่': d.student.studentNumber,
         'รหัสประจำตัว': d.student.studentCode || '-',
         'ชื่อ-นามสกุล': d.student.name,
+        'เฉพาะวันที่ไม่มาเรียน (วัน/ด./ป.)': d.absentDatesFormatted.join(', ') || 'มาเรียนครบทุกวัน',
         'วันที่เข้าเรียน (วัน/ด./ป.)': d.attendedDatesFormatted.join(', ') || 'ไม่มีข้อมูล',
         'มา (ครั้ง)': d.presentCount,
         'ขาด (ครั้ง)': d.absentCount,
@@ -385,7 +511,12 @@ export const TermDailyAttendanceTab: React.FC = () => {
         'สาย (ครั้ง)': d.lateCount,
         'เช็กทั้งหมด (วัน)': d.totalRecorded,
         'อัตราเข้าเรียน (%)': `${d.attendancePct}%`,
-        'เกณฑ์ 80%': d.attendancePct >= 80 ? 'ผ่าน' : 'ไม่ผ่าน (เวลาเรียนไม่พอ)',
+        'เกณฑ์ 80%': d.attendancePct >= (courseInfo.minAttendancePct || 80) ? 'ผ่าน' : 'ไม่ผ่าน (มส.)',
+        'คะแนนเก็บ (เต็ม 60)': d.classworkScore,
+        'คะแนนสอบ (เต็ม 40)': d.midtermScore + d.finalScore,
+        'รวม 100 คะแนน': d.total100Score,
+        'ระดับผลการเรียน (เกรด)': d.grade,
+        'ผลการตัดสิน ปพ.5': d.finalEvaluation,
       };
 
       // Add Term 1, Term 2, and 1 Year summary columns
@@ -810,15 +941,42 @@ export const TermDailyAttendanceTab: React.FC = () => {
             <div className="flex items-center bg-[#02140d] p-1 rounded-xl border border-[#d4af37]/30">
               <button
                 type="button"
+                onClick={() => setViewMode('pp5')}
+                className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                  viewMode === 'pp5'
+                    ? 'bg-gradient-to-r from-[#d4af37] to-[#f3d375] text-gray-950 font-black shadow'
+                    : 'text-gray-300 hover:text-white'
+                }`}
+                title="แบบ ปพ.5 ทางการ พร้อมจัดกลุ่มเดือนและสรุปผล"
+              >
+                📋 แบบ ปพ.5 มาตรฐาน
+              </button>
+              <button
+                type="button"
                 onClick={() => setViewMode('only-dates')}
                 className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                   viewMode === 'only-dates'
                     ? 'bg-[#d4af37] text-gray-950 shadow'
                     : 'text-gray-300 hover:text-white'
                 }`}
-                title="แสดงเฉพาะวันที่เข้าเรียนตามที่ต้องการ"
+                title="แสดงเฉพาะวันที่เข้าเรียน"
               >
-                📌 เฉพาะวันที่เข้าเรียน
+                📌 เฉพาะวันที่
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('absent-dates');
+                  setShowAbsentDatesColumn(true);
+                }}
+                className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
+                  viewMode === 'absent-dates'
+                    ? 'bg-gradient-to-r from-rose-600 to-rose-700 text-white font-black shadow'
+                    : 'text-gray-300 hover:text-white'
+                }`}
+                title="แสดงเฉพาะวันที่ไม่มาเรียน (ขาด / ลา / สาย / ป่วย)"
+              >
+                🚫 เฉพาะวันที่ไม่มาเรียน
               </button>
               <button
                 type="button"
@@ -830,18 +988,40 @@ export const TermDailyAttendanceTab: React.FC = () => {
                 }`}
                 title="แสดงครบทุกช่องพร้อมสรุปแนวตั้ง"
               >
-                📊 แสดงครบทุกช่อง
+                📊 สรุปเวลาเรียนครบ
               </button>
             </div>
 
-            <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none ml-2">
+            {viewMode === 'pp5' && (
+              <label className="flex items-center gap-1.5 text-xs text-amber-300 cursor-pointer select-none bg-[#032014] px-2 py-1 rounded-lg border border-amber-500/30">
+                <input
+                  type="checkbox"
+                  checked={showPp5Grades}
+                  onChange={(e) => setShowPp5Grades(e.target.checked)}
+                  className="rounded accent-[#d4af37]"
+                />
+                <span>🎓 ช่องคะแนน/เกรด</span>
+              </label>
+            )}
+
+            <label className="flex items-center gap-1.5 text-xs text-rose-300 cursor-pointer select-none bg-[#032014] px-2 py-1 rounded-lg border border-rose-500/30 ml-1">
+              <input
+                type="checkbox"
+                checked={showAbsentDatesColumn}
+                onChange={(e) => setShowAbsentDatesColumn(e.target.checked)}
+                className="rounded accent-rose-500"
+              />
+              <span>🚫 ช่องเฉพาะวันที่ไม่มาเรียน</span>
+            </label>
+
+            <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none ml-1">
               <input
                 type="checkbox"
                 checked={showStudentCode}
                 onChange={(e) => setShowStudentCode(e.target.checked)}
                 className="rounded accent-[#d4af37]"
               />
-              <span>แสดงรหัสประจำตัว</span>
+              <span>รหัสประจำตัว</span>
             </label>
 
             <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none ml-1">
@@ -851,8 +1031,18 @@ export const TermDailyAttendanceTab: React.FC = () => {
                 onChange={(e) => setCompactColumnWidth(e.target.checked)}
                 className="rounded accent-[#d4af37]"
               />
-              <span>ช่องกะทัดรัด (34px)</span>
+              <span>กะทัดรัด (34px)</span>
             </label>
+
+            <button
+              type="button"
+              onClick={() => setShowEditPp5Modal(true)}
+              className="px-2.5 py-1 bg-[#04281a] hover:bg-[#073d28] text-[#f3d375] border border-[#d4af37]/30 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95 shadow-sm ml-1"
+              title="ตั้งค่าข้อมูลหลักสูตรและชื่อผู้ลงนาม ปพ.5"
+            >
+              <Edit2 className="w-3 h-3 text-[#d4af37]" />
+              <span>ปรับข้อมูล ปพ.5</span>
+            </button>
           </div>
 
           {/* Search bar */}
@@ -873,21 +1063,34 @@ export const TermDailyAttendanceTab: React.FC = () => {
       <div ref={printTableRef} className="bg-white text-gray-900 rounded-3xl p-3 sm:p-6 shadow-2xl border border-gray-200 print-a4-page">
         {/* Quick Table Toolbar (Hidden in print) */}
         <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-gray-200">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-bold text-gray-700 flex items-center gap-1">
               <BookOpen className="w-3.5 h-3.5 text-emerald-800" />
               สมุดบันทึกเวลาเรียนรายวัน (แนวตั้ง):
             </span>
             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold border border-emerald-200">
-              {viewMode === 'only-dates' ? '📌 โหมดเฉพาะวันที่เข้าเรียน' : '📊 โหมดแสดงสรุปครบทุกช่อง'}
+              {viewMode === 'pp5'
+                ? '📋 โหมด ปพ.5 มาตรฐาน'
+                : viewMode === 'only-dates'
+                ? '📌 โหมดเฉพาะวันที่เข้าเรียน'
+                : viewMode === 'absent-dates'
+                ? '🚫 โหมดเฉพาะวันที่ไม่มาเรียน'
+                : '📊 โหมดแสดงสรุปครบทุกช่อง'}
             </span>
+            <button
+              type="button"
+              onClick={() => setShowPp5Header(!showPp5Header)}
+              className="text-[11px] px-2 py-0.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 transition-colors cursor-pointer"
+            >
+              {showPp5Header ? 'ซ่อนหัวกระดาษ ปพ.5' : 'แสดงหัวกระดาษ ปพ.5'}
+            </button>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleExportExcel}
               className="px-3 py-1.5 bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
-              title="ส่งออกเป็น Excel"
+              title="ส่งออกเป็น Excel พร้อมข้อมูล ปพ.5 และสถิติ"
             >
               <Download className="w-3.5 h-3.5 text-emerald-300" /> ส่งออก Excel
             </button>
@@ -911,34 +1114,66 @@ export const TermDailyAttendanceTab: React.FC = () => {
           </div>
         </div>
 
-        {/* Printable Official Document Header */}
-        <div className="text-center pb-4 border-b-2 border-gray-800">
-          <div className="flex items-center justify-center gap-2 mb-1">
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded bg-gray-100 text-gray-700 border border-gray-300">
-              แบบ ปพ.5 / บันทึกเวลาเรียนรายวัน
-            </span>
+        {/* Printable Official Document Header with ปพ.5 Details */}
+        <div className="pb-3 border-b-2 border-gray-800">
+          <div className="text-center pb-2">
+            <div className="flex items-center justify-center gap-2 mb-1">
+              <span className="text-xs font-black px-2.5 py-0.5 rounded bg-emerald-900 text-amber-200 border border-emerald-950 uppercase tracking-wide">
+                แบบ ปพ.5 / บันทึกเวลาเรียนรายวันและประเมินผลการเรียน
+              </span>
+            </div>
+            <h1 className="text-base sm:text-xl font-black text-gray-900">
+              แบบบันทึกผลการพัฒนาคุณภาพผู้เรียน (ปพ.5)
+            </h1>
+            <p className="text-xs sm:text-sm font-bold text-gray-800 mt-0.5">
+              โรงเรียน {currentSchool?.name || '-'} | ห้องเรียน {currentClass?.name || '-'} | {getTermNameThai()}
+            </p>
           </div>
-          <h1 className="text-base sm:text-xl font-black text-gray-900">
-            สมุดบันทึกเวลาเรียนรายวัน (Attendance Record)
-          </h1>
-          <p className="text-xs sm:text-sm font-bold text-gray-800 mt-0.5">
-            โรงเรียน {currentSchool?.name || '-'} | ห้องเรียน {currentClass?.name || '-'} | {getTermNameThai()}
-          </p>
-          <p className="text-[11px] text-gray-600 mt-0.5">
-            ช่วงเวลา: <span className="font-bold text-gray-900">{formatThaiSlashDate(effectiveRange.startDate)}</span> ถึง{' '}
-            <span className="font-bold text-gray-900">{formatThaiSlashDate(effectiveRange.endDate)}</span> | วันที่เข้าเรียน{' '}
-            <strong className="text-emerald-900">{datesInRange.length}</strong> วัน | นักเรียน {classStudents.length} คน
-          </p>
+
+          {/* Official Course Information Box (กล่องข้อมูลหลักสูตรทางการ ปพ.5) */}
+          {showPp5Header && (
+            <div className="mt-2 p-2.5 rounded-xl bg-gray-50 border border-gray-300 text-xs text-gray-800">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]">
+                <div>
+                  <span className="text-gray-500 font-semibold block text-[10px]">กลุ่มสาระการเรียนรู้</span>
+                  <strong className="text-emerald-950">{courseInfo.learningArea}</strong>
+                </div>
+                <div>
+                  <span className="text-gray-500 font-semibold block text-[10px]">รหัสวิชา - รายวิชา</span>
+                  <strong className="text-gray-900">{courseInfo.courseCode} {courseInfo.courseName}</strong>
+                </div>
+                <div>
+                  <span className="text-gray-500 font-semibold block text-[10px]">เวลาเรียนตามหลักสูตร</span>
+                  <strong className="text-emerald-800">{courseInfo.totalHours} ชั่วโมง/คาบ ({courseInfo.credit})</strong>
+                </div>
+                <div>
+                  <span className="text-gray-500 font-semibold block text-[10px]">เกณฑ์เวลาเรียนขั้นต่ำ 80%</span>
+                  <strong className="text-amber-800">{Math.ceil((courseInfo.totalHours * (courseInfo.minAttendancePct || 80)) / 100)} ชั่วโมง (มีสิทธิ์สอบ)</strong>
+                </div>
+              </div>
+              <div className="mt-1.5 pt-1.5 border-t border-gray-200 flex flex-wrap items-center justify-between text-[11px] text-gray-600 gap-1">
+                <span>ครูผู้สอน: <strong className="text-gray-900">{teacherName}</strong></span>
+                <span>
+                  ช่วงเวลา: <strong className="text-gray-900">{formatThaiSlashDate(effectiveRange.startDate)}</strong> ถึง <strong className="text-gray-900">{formatThaiSlashDate(effectiveRange.endDate)}</strong>
+                </span>
+                <span>
+                  เข้าเรียนในระบบ: <strong className="text-emerald-900">{datesInRange.length}</strong> วัน | นักเรียน {classStudents.length} คน
+                </span>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* VIEW A: STANDARD DAILY MATRIX VIEW WITH VERTICAL DATE HEADERS */}
+        {/* VIEW A: STANDARD DAILY MATRIX VIEW WITH 2-TIER VERTICAL DATE & PP.5 HEADERS */}
         {termFilter !== 'compare' && (
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse" style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
+                {/* TIER 1: MAJOR GROUPED HEADERS (ช่องใหญ่ประจำเดือน & ช่องใหญ่ ปพ.5) */}
                 <tr className="bg-emerald-950 text-white font-bold" style={{ backgroundColor: '#022c22', color: '#ffffff' }}>
-                  {/* เลขที่ */}
+                  {/* ช่องใหญ่: เลขที่ */}
                   <th
+                    rowSpan={2}
                     className="py-1 px-1 border border-emerald-900 text-center whitespace-nowrap w-8 align-middle"
                     style={{ backgroundColor: '#022c22', color: '#ffffff', borderColor: '#064e3b', width: '32px' }}
                   >
@@ -949,9 +1184,10 @@ export const TermDailyAttendanceTab: React.FC = () => {
                     </div>
                   </th>
 
-                  {/* รหัสประจำตัว (แสดงเมื่อเปิด) */}
+                  {/* ช่องใหญ่: รหัสประจำตัว (แสดงเมื่อเปิด) */}
                   {showStudentCode && (
                     <th
+                      rowSpan={2}
                       className="py-1 px-1 border border-emerald-900 text-center whitespace-nowrap w-9 align-middle"
                       style={{ backgroundColor: '#022c22', color: '#ffffff', borderColor: '#064e3b', width: '36px' }}
                     >
@@ -963,26 +1199,48 @@ export const TermDailyAttendanceTab: React.FC = () => {
                     </th>
                   )}
 
-                  {/* ชื่อ - นามสกุล */}
+                  {/* ช่องใหญ่: ชื่อ - นามสกุล */}
                   <th
+                    rowSpan={2}
                     className="py-2 px-3 border border-emerald-900 whitespace-nowrap min-w-[130px] align-middle"
                     style={{ backgroundColor: '#022c22', color: '#ffffff', borderColor: '#064e3b' }}
                   >
                     ชื่อ - นามสกุล
                   </th>
 
-                  {/* Daily Date Columns with 100% PURE VERTICAL STACK (Zero rotation, never upside-down) */}
-                  {datesInRange.length > 0 ? (
-                    datesInRange.map((dt) => {
+                  {/* ช่องใหญ่: เฉพาะวันที่ไม่มาเรียน */}
+                  {showAbsentDatesColumn && (
+                    <th
+                      rowSpan={2}
+                      className="py-2 px-2.5 border border-emerald-900 text-center whitespace-nowrap min-w-[130px] max-w-[240px] align-middle"
+                      style={{ backgroundColor: '#4c0519', color: '#fef08a', borderColor: '#064e3b' }}
+                      title="แสดงรายการวันที่ไม่มาเรียนของนักเรียนแต่ละคน (ขาด, ลา, สาย, ป่วย)"
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 900, color: '#fef08a' }}>
+                          🚫 เฉพาะวันที่ไม่มาเรียน
+                        </span>
+                        <span style={{ fontSize: '8.5px', fontWeight: 600, color: '#fecdd3' }}>
+                          (วัน/ด./ป. ที่ไม่มาเรียน)
+                        </span>
+                      </div>
+                    </th>
+                  )}
+
+                  {/* Daily Date Columns with 100% PURE VERTICAL STACK */}
+                  {activeDatesInRange.length > 0 ? (
+                    activeDatesInRange.map((dt) => {
                       const comp = getThaiDateComponents(dt);
                       return (
                         <th
                           key={dt}
+                          rowSpan={2}
                           className={`border border-emerald-900 text-center whitespace-nowrap p-0 align-middle ${
                             compactColumnWidth ? 'w-8 min-w-[32px] max-w-[36px]' : 'w-10 min-w-[36px] max-w-[42px]'
                           }`}
                           style={{
-                            height: '82px',
+                            height: '100%',
+                            minHeight: '82px',
                             backgroundColor: '#064e3b',
                             borderColor: '#042f24',
                             color: '#ffffff',
@@ -996,7 +1254,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
                               flexDirection: 'column',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              height: '82px',
+                              minHeight: '82px',
+                              height: '100%',
                               width: '100%',
                               padding: '3px 1px',
                               lineHeight: 1.12,
@@ -1020,13 +1279,80 @@ export const TermDailyAttendanceTab: React.FC = () => {
                       );
                     })
                   ) : (
-                    <th className="py-2 px-3 border border-emerald-900 text-center text-gray-300 italic" style={{ backgroundColor: '#064e3b', borderColor: '#064e3b' }}>
+                    <th
+                      rowSpan={2}
+                      className="py-2 px-3 border border-emerald-900 text-center text-gray-300 italic"
+                      style={{ backgroundColor: '#064e3b', borderColor: '#064e3b' }}
+                    >
                       ไม่มีข้อมูลเช็กชื่อในช่วงเวลานี้
                     </th>
                   )}
 
-                  {/* Summary Totals Columns - Shown only when NOT in only-dates mode */}
-                  {viewMode === 'full' && (
+                  {/* ช่องใหญ่: สรุปเวลาเรียน (ปพ.5) */}
+                  {viewMode !== 'only-dates' && (
+                    <th
+                      colSpan={5}
+                      className="border border-emerald-900 text-center py-1 px-1 align-middle"
+                      style={{
+                        backgroundColor: '#064e3b',
+                        borderColor: '#042f24',
+                        color: '#a7f3d0',
+                        fontSize: '11px',
+                        fontWeight: 900
+                      }}
+                    >
+                      📊 รวมเวลาเรียน (ปพ.5)
+                    </th>
+                  )}
+
+                  {/* ผลการเรียน / คะแนน ปพ.5 */}
+                  {viewMode === 'pp5' && showPp5Grades && (
+                    <th
+                      colSpan={5}
+                      className="border border-amber-900 text-center py-1 px-1 align-middle"
+                      style={{
+                        backgroundColor: '#78350f',
+                        borderColor: '#451a03',
+                        color: '#fef3c7',
+                        fontSize: '11px',
+                        fontWeight: 900
+                      }}
+                    >
+                      🎓 ผลการเรียน / คะแนน ปพ.5
+                    </th>
+                  )}
+
+                  {/* ช่องใหญ่: ผลการตัดสินเวลาเรียน (80%) */}
+                  <th
+                    rowSpan={2}
+                    className="py-1 px-1 border border-emerald-900 text-center whitespace-nowrap bg-emerald-950 text-white w-9 min-w-[34px] align-middle"
+                    style={{ backgroundColor: '#022c22', color: '#ffffff', borderColor: '#064e3b', width: '34px' }}
+                    title="เกณฑ์ผ่านเวลาเรียน 80%"
+                  >
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: '9px', fontWeight: 800, lineHeight: 1.1 }}>
+                      <span>ผ</span>
+                      <span>ล</span>
+                      <span>ตั</span>
+                      <span>ด</span>
+                      <span>สิ</span>
+                      <span>น</span>
+                    </div>
+                  </th>
+
+                  {/* ช่องจัดการ (เฉพาะหน้าเว็บ) */}
+                  <th
+                    rowSpan={2}
+                    className="no-print py-2 px-2 border border-emerald-900 text-center whitespace-nowrap w-12 align-middle"
+                    style={{ backgroundColor: '#022c22', color: '#ffffff', borderColor: '#064e3b' }}
+                  >
+                    จัดการ
+                  </th>
+                </tr>
+
+                {/* TIER 2: SUB-COLUMNS (ช่องย่อยของ สรุปเวลาเรียน และ ผลการเรียน ปพ.5) */}
+                <tr className="bg-emerald-900 text-white font-bold" style={{ backgroundColor: '#064e3b', color: '#ffffff' }}>
+                  {/* Sub-columns under สรุปเวลาเรียน (ปพ.5) */}
+                  {viewMode !== 'only-dates' && (
                     <>
                       {/* มา */}
                       <th
@@ -1069,6 +1395,19 @@ export const TermDailyAttendanceTab: React.FC = () => {
                         </div>
                       </th>
 
+                      {/* รวมวัน */}
+                      <th
+                        className="py-1 px-1 border border-emerald-900 text-center whitespace-nowrap bg-emerald-950 text-white w-8 min-w-[30px] align-middle"
+                        style={{ backgroundColor: '#022c22', color: '#ffffff', borderColor: '#064e3b', width: '32px' }}
+                        title="จำนวนวันที่เช็กทั้งหมด"
+                      >
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: '9px', fontWeight: 800, lineHeight: 1.1 }}>
+                          <span>ร</span>
+                          <span>ว</span>
+                          <span>ม</span>
+                        </div>
+                      </th>
+
                       {/* % มา */}
                       <th
                         className="py-1 px-1 border border-emerald-900 text-center whitespace-nowrap bg-emerald-950 text-amber-300 w-8 min-w-[30px] align-middle"
@@ -1081,21 +1420,77 @@ export const TermDailyAttendanceTab: React.FC = () => {
                           <span>า</span>
                         </div>
                       </th>
+                    </>
+                  )}
 
-                      {/* ผลประเมิน */}
+                  {/* Sub-columns under ผลการเรียน / คะแนน ปพ.5 */}
+                  {viewMode === 'pp5' && showPp5Grades && (
+                    <>
+                      {/* เก็บ */}
                       <th
-                        className="py-1 px-1 border border-emerald-900 text-center whitespace-nowrap bg-gray-800 text-white w-8 min-w-[30px] align-middle"
-                        style={{ backgroundColor: '#1f2937', color: '#ffffff', borderColor: '#064e3b', width: '32px' }}
-                        title="เกณฑ์ผ่านเวลาเรียน 80%"
+                        className="py-1 px-1 border border-amber-900 text-center whitespace-nowrap bg-amber-800 text-white w-8 min-w-[30px] align-middle"
+                        style={{ backgroundColor: '#92400e', color: '#ffffff', borderColor: '#451a03', width: '32px' }}
+                        title="คะแนนเก็บระหว่างภาค (เต็ม 60)"
                       >
                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: '9px', fontWeight: 800, lineHeight: 1.1 }}>
-                          <span>ผ</span>
-                          <span>ล</span>
+                          <span>เ</span>
+                          <span>ก็</span>
+                          <span>บ</span>
                         </div>
                       </th>
 
-                      <th className="no-print py-2 px-2 border border-emerald-900 text-center whitespace-nowrap w-12 align-middle" style={{ backgroundColor: '#022c22', color: '#ffffff', borderColor: '#064e3b' }}>
-                        จัดการ
+                      {/* สอบ */}
+                      <th
+                        className="py-1 px-1 border border-amber-900 text-center whitespace-nowrap bg-amber-900 text-white w-8 min-w-[30px] align-middle"
+                        style={{ backgroundColor: '#78350f', color: '#ffffff', borderColor: '#451a03', width: '32px' }}
+                        title="คะแนนสอบกลางภาค + ปลายภาค (เต็ม 40)"
+                      >
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: '9px', fontWeight: 800, lineHeight: 1.1 }}>
+                          <span>ส</span>
+                          <span>อ</span>
+                          <span>บ</span>
+                        </div>
+                      </th>
+
+                      {/* 100 */}
+                      <th
+                        className="py-1 px-1 border border-amber-900 text-center whitespace-nowrap bg-amber-950 text-amber-200 w-8 min-w-[30px] align-middle"
+                        style={{ backgroundColor: '#451a03', color: '#fde68a', borderColor: '#451a03', width: '32px' }}
+                        title="คะแนนรวมเต็ม 100 คะแนน"
+                      >
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: '8.5px', fontWeight: 900, lineHeight: 1.1 }}>
+                          <span>1</span>
+                          <span>0</span>
+                          <span>0</span>
+                        </div>
+                      </th>
+
+                      {/* เกรด */}
+                      <th
+                        className="py-1 px-1 border border-amber-900 text-center whitespace-nowrap bg-emerald-900 text-amber-300 w-8 min-w-[32px] align-middle"
+                        style={{ backgroundColor: '#064e3b', color: '#fef08a', borderColor: '#451a03', width: '32px' }}
+                        title="ระดับผลการเรียน (เกรด 0 - 4.0)"
+                      >
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: '9px', fontWeight: 900, lineHeight: 1.1 }}>
+                          <span>เ</span>
+                          <span>ก</span>
+                          <span>ร</span>
+                          <span>ด</span>
+                        </div>
+                      </th>
+
+                      {/* ผลตัดสิน */}
+                      <th
+                        className="py-1 px-1 border border-amber-900 text-center whitespace-nowrap bg-gray-900 text-white w-9 min-w-[32px] align-middle"
+                        style={{ backgroundColor: '#111827', color: '#ffffff', borderColor: '#451a03', width: '32px' }}
+                        title="ผลการประเมินวิชาการ (ผ่าน / มผ. / มส.)"
+                      >
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', fontSize: '9px', fontWeight: 800, lineHeight: 1.1 }}>
+                          <span>ตั</span>
+                          <span>ด</span>
+                          <span>สิ</span>
+                          <span>น</span>
+                        </div>
                       </th>
                     </>
                   )}
@@ -1122,9 +1517,69 @@ export const TermDailyAttendanceTab: React.FC = () => {
                       {d.student.name}
                     </td>
 
+                    {/* Column: เฉพาะวันที่ไม่มาเรียน */}
+                    {showAbsentDatesColumn && (
+                      <td
+                        className="py-1.5 px-2 border border-gray-300 text-left text-xs align-middle"
+                        style={{ border: '1px solid #d1d5db' }}
+                      >
+                        {d.absentRecords.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 items-center max-w-[240px]">
+                            {d.absentRecords.map((r, rIdx) => {
+                              let bBg = '#ffe4e6';
+                              let bColor = '#9f1239';
+                              let bBorder = '#fecdd3';
+                              if (r.status === 'ลา' || r.status === 'ป่วย') {
+                                bBg = '#fef3c7';
+                                bColor = '#92400e';
+                                bBorder = '#fde68a';
+                              } else if (r.status === 'สาย') {
+                                bBg = '#ffedd5';
+                                bColor = '#c2410c';
+                                bBorder = '#fed7aa';
+                              }
+                              return (
+                                <span
+                                  key={rIdx}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    padding: '2px 4px',
+                                    borderRadius: '4px',
+                                    fontSize: '9.5px',
+                                    fontWeight: 700,
+                                    backgroundColor: bBg,
+                                    color: bColor,
+                                    border: `1px solid ${bBorder}`,
+                                    lineHeight: 1.15
+                                  }}
+                                  title={`วันที่ ${formatThaiSlashDate(r.date)}: ${r.status}${r.note ? ` (${r.note})` : ''}`}
+                                >
+                                  {formatThaiSlashDate(r.date)} ({r.status})
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '3px',
+                              color: '#047857',
+                              fontWeight: 700,
+                              fontSize: '10px'
+                            }}
+                          >
+                            <span style={{ color: '#059669' }}>✓</span> มาครบทุกวัน
+                          </span>
+                        )}
+                      </td>
+                    )}
+
                     {/* Dynamic Daily Attendance Status Badges */}
-                    {datesInRange.length > 0 ? (
-                      datesInRange.map((dt) => {
+                    {activeDatesInRange.length > 0 ? (
+                      activeDatesInRange.map((dt) => {
                         const rec = d.recordsByDate[dt];
                         const st = rec ? statuses.find(s => s.code === rec.status) : null;
                         const statusText = rec?.status || '-';
@@ -1185,8 +1640,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
                       </td>
                     )}
 
-                    {/* Summary Counts - Rendered only when viewMode === 'full' */}
-                    {viewMode === 'full' && (
+                    {/* Summary Counts - Rendered when NOT in only-dates mode */}
+                    {viewMode !== 'only-dates' && (
                       <>
                         <td className="py-2 px-1 border border-gray-300 text-center font-bold text-emerald-700 text-xs" style={{ border: '1px solid #d1d5db', color: '#047857' }}>
                           {d.presentCount}
@@ -1197,39 +1652,77 @@ export const TermDailyAttendanceTab: React.FC = () => {
                         <td className="py-2 px-1 border border-gray-300 text-center font-bold text-amber-700 text-xs" style={{ border: '1px solid #d1d5db', color: '#b45309' }}>
                           {d.leaveCount + d.lateCount}
                         </td>
+                        <td className="py-2 px-1 border border-gray-300 text-center font-semibold text-gray-700 text-xs" style={{ border: '1px solid #d1d5db' }}>
+                          {d.totalRecorded}
+                        </td>
                         <td className="py-2 px-1 border border-gray-300 text-center font-bold text-xs" style={{ border: '1px solid #d1d5db' }}>
-                          <span className={d.attendancePct >= 80 ? 'text-emerald-700 font-black' : 'text-rose-600 font-black'} style={{ color: d.attendancePct >= 80 ? '#047857' : '#e11d48' }}>
+                          <span className={d.isAttendancePassed ? 'text-emerald-700 font-black' : 'text-rose-600 font-black'} style={{ color: d.isAttendancePassed ? '#047857' : '#e11d48' }}>
                             {d.attendancePct}%
                           </span>
                         </td>
+                      </>
+                    )}
+
+                    {/* Official ปพ.5 Evaluation & Grade columns */}
+                    {viewMode === 'pp5' && showPp5Grades && (
+                      <>
+                        <td className="py-2 px-1 border border-gray-300 text-center font-bold text-amber-900 text-xs" style={{ border: '1px solid #d1d5db', color: '#78350f' }}>
+                          {d.classworkScore}
+                        </td>
+                        <td className="py-2 px-1 border border-gray-300 text-center font-bold text-amber-900 text-xs" style={{ border: '1px solid #d1d5db', color: '#78350f' }}>
+                          {d.midtermScore + d.finalScore}
+                        </td>
+                        <td className="py-2 px-1 border border-gray-300 text-center font-black text-gray-900 text-xs" style={{ border: '1px solid #d1d5db' }}>
+                          {d.total100Score}
+                        </td>
+                        <td className="py-2 px-1 border border-gray-300 text-center text-xs font-black" style={{ border: '1px solid #d1d5db' }}>
+                          <span style={{ display: 'inline-block', padding: '2px 5px', borderRadius: '4px', backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>
+                            {d.grade}
+                          </span>
+                        </td>
                         <td className="py-2 px-1 border border-gray-300 text-center text-[10px] font-bold" style={{ border: '1px solid #d1d5db' }}>
-                          {d.attendancePct >= 80 ? (
+                          {d.finalEvaluation === 'ผ่าน' ? (
                             <span style={{ display: 'inline-block', padding: '2px 4px', borderRadius: '4px', fontSize: '9px', fontWeight: 700, backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>
                               ผ่าน
                             </span>
                           ) : (
                             <span style={{ display: 'inline-block', padding: '2px 4px', borderRadius: '4px', fontSize: '9px', fontWeight: 700, backgroundColor: '#fff1f2', color: '#e11d48', border: '1px solid #fecdd3' }}>
-                              ไม่ผ่าน
+                              {d.finalEvaluation}
                             </span>
                           )}
                         </td>
-                        <td className="no-print py-2 px-1 border border-gray-300 text-center" style={{ border: '1px solid #d1d5db' }}>
-                          <button
-                            type="button"
-                            onClick={() => setSelectedStudentForDetail(d.student)}
-                            className="px-1.5 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-[10px] font-bold transition-all flex items-center gap-0.5 mx-auto cursor-pointer"
-                            title="ดูรายละเอียดการเข้าเรียนรายคน"
-                          >
-                            <Eye className="w-3 h-3" /> รายคน
-                          </button>
-                        </td>
                       </>
                     )}
+
+                    {/* เกณฑ์เวลาเรียน 80% */}
+                    <td className="py-2 px-1 border border-gray-300 text-center text-[10px] font-bold" style={{ border: '1px solid #d1d5db' }}>
+                      {d.isAttendancePassed ? (
+                        <span style={{ display: 'inline-block', padding: '2px 4px', borderRadius: '4px', fontSize: '9px', fontWeight: 700, backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>
+                          ผ่าน
+                        </span>
+                      ) : (
+                        <span style={{ display: 'inline-block', padding: '2px 4px', borderRadius: '4px', fontSize: '9px', fontWeight: 700, backgroundColor: '#fff1f2', color: '#e11d48', border: '1px solid #fecdd3' }}>
+                          มส.
+                        </span>
+                      )}
+                    </td>
+
+                    {/* Manage column */}
+                    <td className="no-print py-2 px-1 border border-gray-300 text-center" style={{ border: '1px solid #d1d5db' }}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedStudentForDetail(d.student)}
+                        className="px-1.5 py-0.5 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-[10px] font-bold transition-all flex items-center gap-0.5 mx-auto cursor-pointer"
+                        title="ดูรายละเอียดการเข้าเรียนรายคน"
+                      >
+                        <Eye className="w-3 h-3" /> รายคน
+                      </button>
+                    </td>
                   </tr>
                 ))}
 
                 {/* ROW: DAILY CLASS TOTALS (สรุปจำนวนนักเรียนที่มาในแต่ละวัน) */}
-                {datesInRange.length > 0 && (
+                {activeDatesInRange.length > 0 && (
                   <tr className="bg-gray-100 font-bold border-t-2 border-gray-800" style={{ backgroundColor: '#f3f4f6', borderTop: '2px solid #1f2937' }}>
                     <td
                       colSpan={showStudentCode ? 3 : 2}
@@ -1238,7 +1731,17 @@ export const TermDailyAttendanceTab: React.FC = () => {
                     >
                       รวมนักเรียนเข้าเรียนในแต่ละวัน (มา/ซ้อม/On Hand):
                     </td>
-                    {datesInRange.map((dt) => {
+                    {showAbsentDatesColumn && (
+                      <td
+                        className="py-2 px-2 border border-gray-300 text-center font-bold text-rose-700 text-[10.5px]"
+                        style={{ border: '1px solid #d1d5db', textAlign: 'center', color: '#be123c' }}
+                      >
+                        {classroomSummary.totalAbsent + classroomSummary.totalLeave + classroomSummary.totalLate > 0
+                          ? `ไม่มา ${classroomSummary.totalAbsent + classroomSummary.totalLeave + classroomSummary.totalLate} ครั้ง`
+                          : 'มาครบทุกคน'}
+                      </td>
+                    )}
+                    {activeDatesInRange.map((dt) => {
                       const presentToday = classroomSummary.presentByDate[dt] || 0;
                       return (
                         <td
@@ -1251,7 +1754,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                         </td>
                       );
                     })}
-                    {viewMode === 'full' && (
+                    {viewMode !== 'only-dates' && (
                       <>
                         <td className="py-2 px-1 border border-gray-300 text-center font-black text-emerald-800 text-xs" style={{ border: '1px solid #d1d5db', textAlign: 'center', color: '#047857' }}>
                           {classroomSummary.totalPresent}
@@ -1262,14 +1765,25 @@ export const TermDailyAttendanceTab: React.FC = () => {
                         <td className="py-2 px-1 border border-gray-300 text-center font-black text-amber-800 text-xs" style={{ border: '1px solid #d1d5db', textAlign: 'center', color: '#b45309' }}>
                           {classroomSummary.totalLeave + classroomSummary.totalLate}
                         </td>
+                        <td className="py-2 px-1 border border-gray-300 text-center font-semibold text-gray-700 text-xs" style={{ border: '1px solid #d1d5db', textAlign: 'center' }}>
+                          {classroomSummary.totalCheckIns}
+                        </td>
                         <td className="py-2 px-1 border border-gray-300 text-center font-black text-gray-900 text-xs" style={{ border: '1px solid #d1d5db', textAlign: 'center', color: '#111827' }}>
                           {classroomSummary.overallPct}%
                         </td>
-                        <td colSpan={2} className="py-2 px-1 border border-gray-300 text-center text-[10px] text-gray-500" style={{ border: '1px solid #d1d5db', textAlign: 'center' }}>
-                          เฉลี่ยทั้งห้อง
-                        </td>
                       </>
                     )}
+                    {viewMode === 'pp5' && showPp5Grades && (
+                      <td colSpan={5} className="py-2 px-1 border border-gray-300 text-center text-xs font-bold text-amber-900 bg-amber-50/50" style={{ border: '1px solid #d1d5db' }}>
+                        ผ่านผลประเมิน {classroomSummary.passedGradeCount}/{classroomSummary.totalStudents} คน (เฉลี่ย {classroomSummary.averageScore} คะแนน)
+                      </td>
+                    )}
+                    <td className="py-2 px-1 border border-gray-300 text-center text-[10px] font-bold text-emerald-800" style={{ border: '1px solid #d1d5db' }}>
+                      ผ่าน {classroomSummary.passedCriteriaCount} คน
+                    </td>
+                    <td className="no-print py-2 px-1 border border-gray-300 text-center text-[10px] text-gray-400" style={{ border: '1px solid #d1d5db' }}>
+                      -
+                    </td>
                   </tr>
                 )}
               </tbody>
@@ -1286,6 +1800,25 @@ export const TermDailyAttendanceTab: React.FC = () => {
                   <th rowSpan={2} className="py-2 px-2 border border-emerald-900 text-center whitespace-nowrap w-8">เลขที่</th>
                   <th rowSpan={2} className="py-2 px-2 border border-emerald-900 whitespace-nowrap w-14">รหัส</th>
                   <th rowSpan={2} className="py-2 px-3 border border-emerald-900 whitespace-nowrap min-w-[140px]">ชื่อ - นามสกุล</th>
+                  
+                  {/* ช่องใหญ่: เฉพาะวันที่ไม่มาเรียน */}
+                  {showAbsentDatesColumn && (
+                    <th
+                      rowSpan={2}
+                      className="py-2 px-2.5 border border-emerald-900 text-center whitespace-nowrap min-w-[130px] max-w-[240px] align-middle"
+                      style={{ backgroundColor: '#4c0519', color: '#fef08a' }}
+                      title="แสดงรายการวันที่ไม่มาเรียนของนักเรียนแต่ละคน (ขาด, ลา, สาย, ป่วย)"
+                    >
+                      <div className="flex flex-col items-center justify-center gap-0.5">
+                        <span style={{ fontSize: '11px', fontWeight: 900, color: '#fef08a' }}>
+                          🚫 เฉพาะวันที่ไม่มาเรียน
+                        </span>
+                        <span style={{ fontSize: '8.5px', fontWeight: 600, color: '#fecdd3' }}>
+                          (วัน/ด./ป. ที่ไม่มาเรียน)
+                        </span>
+                      </div>
+                    </th>
+                  )}
                   
                   {/* Term 1 Group */}
                   <th colSpan={3} className="py-1.5 px-2 border border-emerald-900 text-center bg-emerald-900 text-amber-200">
@@ -1339,6 +1872,28 @@ export const TermDailyAttendanceTab: React.FC = () => {
                     <td className="py-2 px-3 border border-gray-300 font-medium text-gray-900">
                       {d.student.name}
                     </td>
+
+                    {/* Column: เฉพาะวันที่ไม่มาเรียน */}
+                    {showAbsentDatesColumn && (
+                      <td className="py-1.5 px-2 border border-gray-300 text-left text-xs align-middle">
+                        {d.absentRecords.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 items-center max-w-[240px]">
+                            {d.absentRecords.map((r, rIdx) => (
+                              <span
+                                key={rIdx}
+                                className="px-1.5 py-0.5 rounded text-[9.5px] font-bold bg-rose-100 text-rose-800 border border-rose-200"
+                              >
+                                {formatThaiSlashDate(r.date)} ({r.status})
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-emerald-700 font-bold text-[10px]">
+                            ✓ มาครบทุกวัน
+                          </span>
+                        )}
+                      </td>
+                    )}
 
                     {/* Term 1 Stats */}
                     <td className="py-2 px-2 border border-gray-300 text-center font-bold text-emerald-700">
@@ -1406,33 +1961,226 @@ export const TermDailyAttendanceTab: React.FC = () => {
           </div>
         )}
 
-        {/* Official Signatures footer (แบบฟอร์มลงนามทางการ ปพ.5) */}
+        {/* Official ปพ.5 Summary & Statistics Box (สพฐ.) */}
+        {showPp5SummaryBox && (
+          <div className="mt-6 pt-4 border-t-2 border-emerald-950">
+            <h4 className="text-xs font-black text-gray-900 mb-2 flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-800"></span>
+              ตารางสรุปผลเวลาเรียนและการประเมินผลการเรียน (แบบ ปพ.5)
+            </h4>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-gray-50 border border-gray-300">
+                <span className="text-gray-500 font-semibold block text-[10.5px]">นักเรียนทั้งหมด</span>
+                <strong className="text-base font-black text-gray-900">{classroomSummary.totalStudents}</strong>
+                <span className="text-gray-500 text-[10.5px] ml-1">คน</span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                <span className="text-emerald-800 font-semibold block text-[10.5px]">เวลาเรียนครบ (มีสิทธิ์สอบ)</span>
+                <strong className="text-base font-black text-emerald-800">{classroomSummary.passedCriteriaCount}</strong>
+                <span className="text-emerald-700 text-[10.5px] ml-1">
+                  คน ({classroomSummary.totalStudents > 0 ? Math.round((classroomSummary.passedCriteriaCount / classroomSummary.totalStudents) * 100) : 0}%)
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200">
+                <span className="text-rose-800 font-semibold block text-[10.5px]">เวลาเรียนไม่พอ (มส.)</span>
+                <strong className="text-base font-black text-rose-800">{classroomSummary.failedAttendanceCount}</strong>
+                <span className="text-rose-700 text-[10.5px] ml-1">
+                  คน ({classroomSummary.totalStudents > 0 ? Math.round((classroomSummary.failedAttendanceCount / classroomSummary.totalStudents) * 100) : 0}%)
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                <span className="text-amber-800 font-semibold block text-[10.5px]">ผ่านการประเมินวิชาการ</span>
+                <strong className="text-base font-black text-amber-800">{classroomSummary.passedGradeCount}</strong>
+                <span className="text-amber-700 text-[10.5px] ml-1">
+                  คน ({classroomSummary.totalStudents > 0 ? Math.round((classroomSummary.passedGradeCount / classroomSummary.totalStudents) * 100) : 0}%)
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Official Signatures footer (แบบฟอร์มลงนามทางการ 3 ฝ่าย ปพ.5) */}
         <div
-          className="mt-8 pt-5 text-center text-xs text-gray-700 border-t border-gray-300"
+          className="mt-6 pt-5 text-center text-xs text-gray-700 border-t border-gray-300"
           style={{
-            marginTop: '2rem',
+            marginTop: '1.5rem',
             paddingTop: '1.25rem',
             borderTop: '1px solid #d1d5db',
-            display: 'flex',
-            justifyContent: 'space-around',
-            alignItems: 'flex-start',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+            gap: '1.5rem',
             width: '100%',
             pageBreakInside: 'avoid'
           }}
         >
-          <div style={{ textAlign: 'center', minWidth: '220px' }}>
-            <div style={{ width: '190px', borderBottom: '1px solid #9ca3af', margin: '0 auto 8px auto', height: '24px' }} />
+          {/* Sign 1: ครูผู้สอน */}
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ width: '180px', borderBottom: '1px solid #9ca3af', margin: '0 auto 6px auto', height: '26px' }} />
             <p style={{ fontWeight: 700, color: '#111827', margin: 0 }}>({teacherName})</p>
-            <p style={{ color: '#4b5563', margin: '2px 0 0 0', fontSize: '11px' }}>ครูผู้สอน / ครูประจำวิชาศิลปะ</p>
+            <p style={{ color: '#4b5563', margin: '2px 0 0 0', fontSize: '11px' }}>ครูผู้สอน / ผู้บันทึกเวลาเรียน</p>
+            <p style={{ color: '#9ca3af', margin: '2px 0 0 0', fontSize: '10px' }}>วันที่ ........./........./.........</p>
           </div>
 
-          <div style={{ textAlign: 'center', minWidth: '220px' }}>
-            <div style={{ width: '190px', borderBottom: '1px solid #9ca3af', margin: '0 auto 8px auto', height: '24px' }} />
+          {/* Sign 2: หัวหน้ากลุ่มสาระ / หัวหน้าฝ่ายวิชาการ */}
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ width: '180px', borderBottom: '1px solid #9ca3af', margin: '0 auto 6px auto', height: '26px' }} />
+            <p style={{ fontWeight: 700, color: '#111827', margin: 0 }}>({academicHeadName})</p>
+            <p style={{ color: '#4b5563', margin: '2px 0 0 0', fontSize: '11px' }}>หัวหน้ากลุ่มสาระฯ / ฝ่ายวิชาการ</p>
+            <p style={{ color: '#9ca3af', margin: '2px 0 0 0', fontSize: '10px' }}>วันที่ ........./........./.........</p>
+          </div>
+
+          {/* Sign 3: ผู้อำนวยการสถานศึกษา */}
+          <div style={{ textAlign: 'center' }}>
+            <div style={{ width: '180px', borderBottom: '1px solid #9ca3af', margin: '0 auto 6px auto', height: '26px' }} />
             <p style={{ fontWeight: 700, color: '#111827', margin: 0 }}>({principalName})</p>
-            <p style={{ color: '#4b5563', margin: '2px 0 0 0', fontSize: '11px' }}>หัวหน้าฝ่ายวิชาการ / ผู้อำนวยการโรงเรียน</p>
+            <p style={{ color: '#4b5563', margin: '2px 0 0 0', fontSize: '11px' }}>ผู้อำนวยการสถานศึกษา (อนุมัติผล)</p>
+            <p style={{ color: '#9ca3af', margin: '2px 0 0 0', fontSize: '10px' }}>วันที่ ........./........./.........</p>
           </div>
         </div>
       </div>
+
+      {/* Edit ปพ.5 Details Modal */}
+      {showEditPp5Modal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-[#021810] border border-[#d4af37]/40 rounded-3xl w-full max-w-lg shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden text-gray-100 flex flex-col max-h-[90vh]">
+            <div className="p-4 sm:p-5 border-b border-[#d4af37]/20 flex items-center justify-between bg-gradient-to-r from-[#032417] to-[#021810]">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-[#d4af37]/20 text-[#f3d375] border border-[#d4af37]/40">
+                  <Edit2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-white">
+                    ตั้งค่าข้อมูลแบบ ปพ.5
+                  </h3>
+                  <p className="text-xs text-gray-300">
+                    ปรับแต่งรหัสวิชา ชื่อวิชา ชั่วโมงตามหลักสูตร และชื่อผู้ลงนาม
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEditPp5Modal(false)}
+                className="p-1.5 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#d4af37] block mb-1">รหัสวิชา</label>
+                  <input
+                    type="text"
+                    value={courseInfo.courseCode}
+                    onChange={(e) => setCourseInfo({ ...courseInfo, courseCode: e.target.value })}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    placeholder="เช่น ศ21101"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#d4af37] block mb-1">ชื่อรายวิชา</label>
+                  <input
+                    type="text"
+                    value={courseInfo.courseName}
+                    onChange={(e) => setCourseInfo({ ...courseInfo, courseName: e.target.value })}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    placeholder="เช่น ศิลปะ (ทัศนศิลป์ 1)"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#d4af37] block mb-1">กลุ่มสาระการเรียนรู้</label>
+                  <input
+                    type="text"
+                    value={courseInfo.learningArea}
+                    onChange={(e) => setCourseInfo({ ...courseInfo, learningArea: e.target.value })}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#d4af37] block mb-1">หน่วยกิต</label>
+                  <input
+                    type="text"
+                    value={courseInfo.credit}
+                    onChange={(e) => setCourseInfo({ ...courseInfo, credit: e.target.value })}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    placeholder="เช่น 1.0 หน่วยกิต"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-bold text-[#d4af37] block mb-1">ชั่วโมงเรียนตามหลักสูตร</label>
+                  <input
+                    type="number"
+                    value={courseInfo.totalHours}
+                    onChange={(e) => setCourseInfo({ ...courseInfo, totalHours: Number(e.target.value) || 40 })}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-bold text-[#d4af37] block mb-1">เกณฑ์เวลาเรียนขั้นต่ำ (%)</label>
+                  <input
+                    type="number"
+                    value={courseInfo.minAttendancePct}
+                    onChange={(e) => setCourseInfo({ ...courseInfo, minAttendancePct: Number(e.target.value) || 80 })}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                  />
+                </div>
+              </div>
+
+              <div className="border-t border-white/10 pt-3 space-y-3">
+                <span className="text-xs font-bold text-gray-300 block">ชื่อผู้ลงนาม 3 ฝ่าย:</span>
+                <div>
+                  <label className="text-xs text-[#d4af37] block mb-1">ชื่อครูผู้สอน</label>
+                  <input
+                    type="text"
+                    value={teacherName}
+                    onChange={(e) => setTeacherName(e.target.value)}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-[#d4af37] block mb-1">ชื่อหัวหน้าฝ่ายวิชาการ / หัวหน้ากลุ่มสาระฯ</label>
+                  <input
+                    type="text"
+                    value={academicHeadName}
+                    onChange={(e) => setAcademicHeadName(e.target.value)}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-[#d4af37] block mb-1">ชื่อผู้อำนวยการสถานศึกษา</label>
+                  <input
+                    type="text"
+                    value={principalName}
+                    onChange={(e) => setPrincipalName(e.target.value)}
+                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-[#d4af37]/20 flex justify-end gap-2 bg-[#021810]">
+              <button
+                type="button"
+                onClick={() => {
+                  saveCourseInfo(courseInfo);
+                  setShowEditPp5Modal(false);
+                  addNotification('บันทึกข้อมูล ปพ.5 สำเร็จ', 'อัปเดตข้อมูลแบบฟอร์ม ปพ.5 เรียบร้อยแล้ว', 'success');
+                }}
+                className="px-4 py-2 bg-gradient-to-r from-[#d4af37] to-[#f3d375] text-[#02130c] font-black text-xs rounded-xl shadow-md cursor-pointer hover:brightness-105 active:scale-95"
+              >
+                บันทึกการเปลี่ยนแปลง
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Detail Modal for specific student when clicked */}
       {selectedStudentForDetail && (
