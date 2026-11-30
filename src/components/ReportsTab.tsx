@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { useApp } from '../context/AppContext';
+import { useApp, getLocalDateString, isRecordForSubject } from '../context/AppContext';
 import { GradeSummaryModal } from './GradeSummaryModal';
 import { StudentAttendanceDetailModal } from './StudentAttendanceDetailModal';
 import { AttendanceReportPrintModal } from './AttendanceReportPrintModal';
+import { StudentMascotBadges } from './StudentMascotBadges';
 import { Student } from '../types';
 import {
   formatThaiSlashDate,
@@ -16,20 +17,14 @@ import {
   Download,
   Printer,
   Calendar,
-  Filter,
-  CheckCircle2,
-  Sparkles,
   School as SchoolIcon,
   FileSpreadsheet,
-  Award,
   Users,
   UserCheck,
   Search,
   ChevronRight,
   Eye,
-  Layers,
-  ArrowUpDown,
-  Table
+  Layers
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -39,13 +34,14 @@ export const ReportsTab: React.FC = () => {
     attendanceRecords,
     assignments,
     grades,
-    examRecords,
     selectedSchoolId,
     selectedClassId,
+    selectedSubjectId,
     setSelectedSchoolId,
     setSelectedClassId,
     schools,
     classRooms,
+    subjects,
     statuses,
     addNotification
   } = useApp();
@@ -58,13 +54,12 @@ export const ReportsTab: React.FC = () => {
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
-    return d.toISOString().split('T')[0];
+    return getLocalDateString(d);
   });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [endDate, setEndDate] = useState(() => getLocalDateString());
   const [teacherName, setTeacherName] = useState('ครูผู้สอนวิชาศิลปะ');
   const [reportTitle, setReportTitle] = useState('รายงานสรุปการเข้าเรียนทุกสถานะและผลการประเมิน');
 
-  // School and Class filter sync
   const currentSchoolClasses = useMemo(() => {
     if (!selectedSchoolId) return classRooms;
     return classRooms.filter(c => c.schoolId === selectedSchoolId);
@@ -73,43 +68,40 @@ export const ReportsTab: React.FC = () => {
   const currentSchool = schools.find(s => s.id === selectedSchoolId);
   const currentClass = classRooms.find(c => c.id === selectedClassId);
 
-  // Filter students for current class
   const classStudents = useMemo(() => {
     return students
       .filter(s => s.classId === selectedClassId)
       .sort((a, b) => (parseInt(a.studentNumber) || 0) - (parseInt(b.studentNumber) || 0));
   }, [students, selectedClassId]);
 
-  // Filter attendance records in date range
   const rangeRecords = useMemo(() => {
     return attendanceRecords.filter(r =>
       r.classId === selectedClassId &&
+      isRecordForSubject(r.subjectId, selectedSubjectId, subjects) &&
       r.date >= startDate &&
       r.date <= endDate
     );
-  }, [attendanceRecords, selectedClassId, startDate, endDate]);
+  }, [attendanceRecords, selectedClassId, selectedSubjectId, subjects, startDate, endDate]);
 
-  // Distinct dates in range
   const datesInRange = useMemo(() => {
     const set = new Set(rangeRecords.map(r => r.date));
     return Array.from(set).sort();
   }, [rangeRecords]);
 
-  // Assignments for current class
   const classAssignments = useMemo(() => {
-    return assignments.filter(a => a.classId === selectedClassId);
-  }, [assignments, selectedClassId]);
+    return assignments.filter(
+      a => a.classId === selectedClassId && isRecordForSubject(a.subjectId, selectedSubjectId, subjects)
+    );
+  }, [assignments, selectedClassId, selectedSubjectId, subjects]);
 
   const totalMaxScore = useMemo(() => {
     return classAssignments.reduce((sum, a) => sum + (a.maxScore || 0), 0);
   }, [classAssignments]);
 
-  // Dynamic status counts aggregated per student
   const studentReportData = useMemo(() => {
     return classStudents.map(student => {
       const studentRangeRecords = rangeRecords.filter(r => r.studentId === student.id);
-      
-      // Dynamic count for EVERY status in `statuses`
+
       const countsByStatus: Record<string, number> = {};
       statuses.forEach(st => {
         countsByStatus[st.code] = 0;
@@ -122,7 +114,6 @@ export const ReportsTab: React.FC = () => {
         recordsByDate[r.date] = r;
       });
 
-      // Attended dates (status 'มา', 'ซ้อม', or 'On Hand')
       const attendedRecords = studentRangeRecords
         .filter(r => r.status === 'มา' || r.status === 'ซ้อม' || r.status === 'On Hand')
         .sort((a, b) => (a.date > b.date ? 1 : -1));
@@ -130,13 +121,11 @@ export const ReportsTab: React.FC = () => {
       const attendedDates = attendedRecords.map(r => r.date);
       const attendedDatesFormatted = attendedRecords.map(r => formatThaiSlashDate(r.date));
 
-      // Absent records (not 'มา', 'ซ้อม', 'On Hand')
       const absentRecords = studentRangeRecords
         .filter(r => r.status !== 'มา' && r.status !== 'ซ้อม' && r.status !== 'On Hand')
         .sort((a, b) => (a.date > b.date ? 1 : -1));
       const absentDatesFormatted = absentRecords.map(r => `${formatThaiSlashDate(r.date)} (${r.status})`);
 
-      // Present-equivalent statuses
       const presentCount = (countsByStatus['มา'] || 0) + (countsByStatus['ซ้อม'] || 0) + (countsByStatus['On Hand'] || 0);
       const absentCount = (countsByStatus['ขาด'] || 0) + (countsByStatus['หลบ'] || 0);
       const lateCount = countsByStatus['สาย'] || 0;
@@ -145,7 +134,6 @@ export const ReportsTab: React.FC = () => {
       const totalRecorded = studentRangeRecords.length || 0;
       const attendancePct = totalRecorded > 0 ? Math.round((presentCount / totalRecorded) * 100) : 0;
 
-      // Grades
       const studentGrades = grades.filter(g => g.studentId === student.id && classAssignments.some(a => a.id === g.assignmentId));
       const totalScore = studentGrades.reduce((sum, g) => sum + (g.score || 0), 0);
 
@@ -161,12 +149,12 @@ export const ReportsTab: React.FC = () => {
         totalScore,
         attendedDates,
         attendedDatesFormatted,
+        absentDatesFormatted,
         recordsByDate
       };
     });
   }, [classStudents, rangeRecords, grades, classAssignments, statuses]);
 
-  // Filtered by search term
   const filteredReportData = useMemo(() => {
     if (!searchTerm.trim()) return studentReportData;
     const term = searchTerm.toLowerCase();
@@ -177,7 +165,6 @@ export const ReportsTab: React.FC = () => {
     );
   }, [studentReportData, searchTerm]);
 
-  // Overall classroom stats across all statuses
   const classStatusTotals = useMemo(() => {
     const totals: Record<string, number> = {};
     statuses.forEach(st => {
@@ -193,7 +180,6 @@ export const ReportsTab: React.FC = () => {
     return totals;
   }, [statuses, studentReportData]);
 
-  // Export to Excel with ALL status columns and formatted attendance dates (15/ก.ย./69)
   const handleExportExcel = () => {
     const exportRows = studentReportData.map(d => {
       const row: Record<string, any> = {
@@ -201,15 +187,14 @@ export const ReportsTab: React.FC = () => {
         'รหัสประจำตัว': d.student.studentCode || '-',
         'ชื่อ-นามสกุล': d.student.name,
         'วันที่เข้าเรียน (วัน/ด./ป.)': d.attendedDatesFormatted.join(', ') || 'ไม่มีข้อมูล',
+        'เฉพาะวันที่ไม่มาเรียน': d.absentDatesFormatted.join(', ') || 'มาครบทุกวัน',
         'เช็กทั้งหมด (วัน)': d.totalRecorded,
       };
 
-      // Add each status count dynamically
       statuses.forEach(st => {
         row[`${st.label} (${st.code})`] = d.countsByStatus[st.code] || 0;
       });
 
-      // Daily date columns with 15/ก.ย./69
       datesInRange.forEach(dateStr => {
         const thaiHeader = `วันที่ ${formatThaiSlashDate(dateStr)}`;
         const rec = d.recordsByDate[dateStr];
@@ -233,7 +218,6 @@ export const ReportsTab: React.FC = () => {
     addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
   };
 
-  // Print Handler (opens modal with print & PDF download)
   const handlePrint = () => {
     setShowPrintModal(true);
   };
@@ -241,19 +225,19 @@ export const ReportsTab: React.FC = () => {
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Top Filter & Control Card (Hidden on Print) */}
-      <div className="no-print starry-canvas-card rounded-3xl p-4 sm:p-6 border border-[#d4af37]/25 shadow-xl space-y-4">
+      <div className="no-print starry-canvas-card rounded-3xl p-4 sm:p-6 space-y-4">
         {/* Row 1: Title & School / Classroom Selector */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#d4af37]/20">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#e8e2d2]">
           <div>
-            <div className="flex items-center gap-2">
-              <div className="p-2.5 rounded-2xl bg-gradient-to-br from-[#021810] to-[#062f20] border border-[#d4af37]/40 text-[#d4af37]">
-                <FileText className="w-5 h-5 text-[#f3d375]" />
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-2xl bg-[#faf5e6] border border-[#dec98b] text-[#9a7418]">
+                <FileText className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="text-base sm:text-lg font-black text-[#fcfbf7] leading-tight">
+                <h2 className="text-base sm:text-lg font-extrabold text-[#0f291e] leading-tight">
                   รายงานการเข้าเรียน & สรุปทุกสถานะ
                 </h2>
-                <p className="text-xs text-gray-300 mt-0.5">
+                <p className="text-xs text-[#5c6860] mt-0.5">
                   สรุปการมาเรียน ขาด หลบ ลา สาย และทุกสถานะที่ได้เช็ก ทั้งแบบรายห้องและรายคน
                 </p>
               </div>
@@ -262,9 +246,8 @@ export const ReportsTab: React.FC = () => {
 
           {/* School & Classroom Quick Selectors */}
           <div className="flex items-center flex-wrap gap-2">
-            {/* School Selector */}
-            <div className="flex items-center gap-1.5 bg-[#031810] border border-[#d4af37]/40 rounded-xl px-2.5 py-1.5 shadow-inner">
-              <SchoolIcon className="w-4 h-4 text-[#d4af37] shrink-0" />
+            <div className="flex items-center gap-1.5 bg-[#faf9f5] border border-[#dec98b] rounded-xl px-2.5 py-1.5">
+              <SchoolIcon className="w-4 h-4 text-[#9a7418] shrink-0" />
               <select
                 value={selectedSchoolId}
                 onChange={(e) => {
@@ -275,38 +258,36 @@ export const ReportsTab: React.FC = () => {
                     setSelectedClassId(matchingClasses[0].id);
                   }
                 }}
-                className="bg-transparent text-[#f3d375] font-bold text-xs outline-none cursor-pointer max-w-[150px] sm:max-w-[200px] truncate"
+                className="bg-transparent text-[#0f291e] font-bold text-xs outline-none cursor-pointer max-w-[150px] sm:max-w-[200px] truncate"
                 title="เลือกโรงเรียน"
               >
                 {schools.map(s => (
-                  <option key={s.id} value={s.id} className="bg-[#031810] text-white">
+                  <option key={s.id} value={s.id} className="bg-white text-[#0f291e]">
                     {s.name}
                   </option>
                 ))}
               </select>
             </div>
 
-            {/* Classroom Selector */}
-            <div className="flex items-center gap-1.5 bg-[#031810] border border-[#d4af37]/40 rounded-xl px-2.5 py-1.5 shadow-inner">
-              <span className="text-xs text-[#d4af37] font-semibold">ห้อง:</span>
+            <div className="flex items-center gap-1.5 bg-[#faf9f5] border border-[#dec98b] rounded-xl px-2.5 py-1.5">
+              <span className="text-xs text-[#8f6d18] font-semibold">ห้อง:</span>
               <select
                 value={selectedClassId}
                 onChange={(e) => setSelectedClassId(e.target.value)}
-                className="bg-transparent text-[#f3d375] font-bold text-xs outline-none cursor-pointer max-w-[140px] sm:max-w-[180px] truncate"
+                className="bg-transparent text-[#0f291e] font-bold text-xs outline-none cursor-pointer max-w-[140px] sm:max-w-[180px] truncate"
                 title="เลือกห้องเรียน"
               >
                 {currentSchoolClasses.map(c => (
-                  <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                  <option key={c.id} value={c.id} className="bg-white text-[#0f291e]">
                     {c.name}
                   </option>
                 ))}
               </select>
             </div>
 
-            {/* Grade summary modal trigger */}
             <button
               onClick={() => setShowGradeSummaryModal(true)}
-              className="px-3.5 py-2 bg-gradient-to-r from-[#10b981] via-[#059669] to-[#047857] text-white text-xs font-bold rounded-xl shadow-md hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="luxury-btn-emerald px-3.5 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-[#f3d375]" /> ตารางคะแนน & สอบ
             </button>
@@ -316,40 +297,40 @@ export const ReportsTab: React.FC = () => {
         {/* Row 2: Date Filters & Display Mode Toggle & Export Buttons */}
         <div className="space-y-3 pt-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-bold text-[#d4af37]">เลือกเทอม / ปีการศึกษาด่วน:</span>
+            <span className="text-xs font-bold text-[#8f6d18]">เลือกเทอม / ปีการศึกษาด่วน:</span>
             <button
               type="button"
               onClick={() => {
-                const currentYear = getAcademicYearFromDate(new Date().toISOString().split('T')[0]);
+                const currentYear = getAcademicYearFromDate(getLocalDateString());
                 const range = getAcademicYearDateRange(currentYear, '1');
                 setStartDate(range.startDate);
                 setEndDate(range.endDate);
               }}
-              className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#032014] text-emerald-300 border border-emerald-500/30 hover:bg-emerald-950/60 transition-all cursor-pointer"
+              className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-all cursor-pointer"
             >
               🌱 ภาคเรียนที่ 1
             </button>
             <button
               type="button"
               onClick={() => {
-                const currentYear = getAcademicYearFromDate(new Date().toISOString().split('T')[0]);
+                const currentYear = getAcademicYearFromDate(getLocalDateString());
                 const range = getAcademicYearDateRange(currentYear, '2');
                 setStartDate(range.startDate);
                 setEndDate(range.endDate);
               }}
-              className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#032014] text-emerald-300 border border-emerald-500/30 hover:bg-emerald-950/60 transition-all cursor-pointer"
+              className="px-3 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-all cursor-pointer"
             >
               🍁 ภาคเรียนที่ 2
             </button>
             <button
               type="button"
               onClick={() => {
-                const currentYear = getAcademicYearFromDate(new Date().toISOString().split('T')[0]);
+                const currentYear = getAcademicYearFromDate(getLocalDateString());
                 const range = getAcademicYearDateRange(currentYear, 'all');
                 setStartDate(range.startDate);
                 setEndDate(range.endDate);
               }}
-              className="px-2.5 py-1 rounded-xl text-xs font-black bg-gradient-to-r from-[#d4af37]/25 to-[#10b981]/25 text-[#f3d375] border border-[#d4af37]/40 hover:border-[#d4af37] transition-all cursor-pointer"
+              className="px-3 py-1 rounded-xl text-xs font-bold bg-[#faf5e6] text-[#8f6d18] border border-[#dec98b] hover:bg-[#f5ebd0] transition-all cursor-pointer"
             >
               👑 รวม 1 ปีการศึกษา (เทอม 1 + 2)
             </button>
@@ -357,68 +338,68 @@ export const ReportsTab: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <div>
-              <label className="block text-[11px] font-bold text-[#d4af37] mb-1">ตั้งแต่วันที่:</label>
+              <label className="block text-[11px] font-bold text-[#8f6d18] mb-1">ตั้งแต่วันที่:</label>
               <input
                 type="date"
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
-                className="w-full bg-[#02140d] border border-[#d4af37]/30 focus:border-[#d4af37] rounded-xl px-3 py-2 text-xs text-[#fcfbf7] outline-none cursor-pointer"
+                className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none cursor-pointer"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-[#d4af37] mb-1">ถึงวันที่:</label>
+              <label className="block text-[11px] font-bold text-[#8f6d18] mb-1">ถึงวันที่:</label>
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
-                className="w-full bg-[#02140d] border border-[#d4af37]/30 focus:border-[#d4af37] rounded-xl px-3 py-2 text-xs text-[#fcfbf7] outline-none cursor-pointer"
+                className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none cursor-pointer"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-[#10b981] mb-1">ชื่อรายงาน:</label>
+              <label className="block text-[11px] font-bold text-[#065f46] mb-1">ชื่อรายงาน:</label>
               <input
                 type="text"
                 value={reportTitle}
                 onChange={(e) => setReportTitle(e.target.value)}
-                className="w-full bg-[#02140d] border border-[#10b981]/30 focus:border-[#d4af37] rounded-xl px-3 py-2 text-xs text-[#fcfbf7] outline-none"
+                className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] font-bold text-[#10b981] mb-1">ชื่อครูผู้สอน:</label>
+              <label className="block text-[11px] font-bold text-[#065f46] mb-1">ชื่อครูผู้สอน:</label>
               <input
                 type="text"
                 value={teacherName}
                 onChange={(e) => setTeacherName(e.target.value)}
-                className="w-full bg-[#02140d] border border-[#10b981]/30 focus:border-[#d4af37] rounded-xl px-3 py-2 text-xs text-[#fcfbf7] outline-none"
+                className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
               />
             </div>
 
             <div className="flex flex-col justify-end gap-1.5">
-              <span className="text-[11px] font-bold text-gray-300">ส่งออก / พิมพ์:</span>
+              <span className="text-[11px] font-bold text-[#5c6860]">ส่งออก / พิมพ์:</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={handleExportExcel}
-                  className="flex-1 py-2 px-2 bg-white/[0.08] hover:bg-white/[0.15] text-white border border-white/20 text-xs font-bold rounded-xl shadow transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95"
+                  className="flex-1 py-2 px-2 bg-[#faf9f5] hover:bg-[#f2ede0] text-[#0f291e] border border-[#dfd7c2] text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95"
                   title="ดาวน์โหลดไฟล์ Excel ทุกสถานะ"
                 >
-                  <Download className="w-3.5 h-3.5 text-emerald-400" /> Excel
+                  <Download className="w-3.5 h-3.5 text-[#059669]" /> Excel
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowPrintModal(true)}
-                  className="flex-1 py-2 px-2 bg-[#04281a] hover:bg-[#073d28] text-[#f3d375] border border-[#d4af37]/35 text-xs font-bold rounded-xl shadow transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95"
+                  className="flex-1 py-2 px-2 bg-[#faf5e6] hover:bg-[#f3e8ca] text-[#8f6d18] border border-[#dec98b] text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95"
                   title="เปิดหน้าต่างดาวน์โหลด PDF ทางการ"
                 >
-                  <FileText className="w-3.5 h-3.5 text-[#f3d375]" /> PDF
+                  <FileText className="w-3.5 h-3.5 text-[#9a7418]" /> PDF
                 </button>
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="flex-1 py-2 px-2 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02130c] text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95"
+                  className="flex-1 py-2 px-2 luxury-btn-gold text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95"
                   title="พิมพ์รายงาน A4"
                 >
                   <Printer className="w-3.5 h-3.5" /> พิมพ์ A4
@@ -429,12 +410,12 @@ export const ReportsTab: React.FC = () => {
         </div>
 
         {/* Row 3: Class All Status Overview Pills */}
-        <div className="pt-2 border-t border-[#d4af37]/15">
+        <div className="pt-3 border-t border-[#ece6d8]">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-[#d4af37] flex items-center gap-1.5">
+            <span className="text-xs font-bold text-[#8f6d18] flex items-center gap-1.5">
               <Layers className="w-3.5 h-3.5" /> สรุปจำนวนครั้งทั้งหมดในห้อง (แยกตามทุกสถานะที่ได้เช็ก):
             </span>
-            <span className="text-xs text-gray-300">
+            <span className="text-xs text-[#5c6860] font-medium tabular-nums">
               นักเรียน {classStudents.length} คน | วันที่สอน {datesInRange.length} วัน
             </span>
           </div>
@@ -445,7 +426,12 @@ export const ReportsTab: React.FC = () => {
               return (
                 <div
                   key={st.id}
-                  className={`p-2 rounded-xl border flex flex-col justify-between ${st.bgColor}`}
+                  className="p-2.5 rounded-xl border flex flex-col justify-between"
+                  style={{
+                    backgroundColor: `${st.color}12`,
+                    borderColor: `${st.color}40`,
+                    color: st.color
+                  }}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-bold truncate">{st.label}</span>
@@ -455,8 +441,8 @@ export const ReportsTab: React.FC = () => {
                     />
                   </div>
                   <div className="mt-1 flex items-baseline justify-between">
-                    <span className="text-lg font-black">{totalCount}</span>
-                    <span className="text-[10px] opacity-75">ครั้ง</span>
+                    <span className="text-lg font-black tabular-nums">{totalCount}</span>
+                    <span className="text-[10px] opacity-80">ครั้ง</span>
                   </div>
                 </div>
               );
@@ -466,14 +452,13 @@ export const ReportsTab: React.FC = () => {
 
         {/* Row 4: View Mode Switcher & Search Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-          {/* View Mode Toggle (แบบรายห้อง vs แบบรายวัน vs แบบรายคน) */}
-          <div className="flex items-center p-1 bg-[#02140d] border border-[#d4af37]/30 rounded-2xl w-fit flex-wrap gap-1">
+          <div className="flex items-center p-1 bg-[#faf9f5] border border-[#e6e0d0] rounded-2xl w-fit flex-wrap gap-1">
             <button
               onClick={() => setViewMode('class_table')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 viewMode === 'class_table'
-                  ? 'bg-gradient-to-r from-[#d4af37] to-[#e5c158] text-[#02130c] shadow-md font-black'
-                  : 'text-gray-300 hover:text-white'
+                  ? 'bg-[#064e3b] text-white shadow-sm'
+                  : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
               }`}
             >
               <Users className="w-3.5 h-3.5" />
@@ -483,8 +468,8 @@ export const ReportsTab: React.FC = () => {
               onClick={() => setViewMode('daily_matrix')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 viewMode === 'daily_matrix'
-                  ? 'bg-gradient-to-r from-[#d4af37] to-[#e5c158] text-[#02130c] shadow-md font-black'
-                  : 'text-gray-300 hover:text-white'
+                  ? 'bg-[#064e3b] text-white shadow-sm'
+                  : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
               }`}
             >
               <Calendar className="w-3.5 h-3.5" />
@@ -494,8 +479,8 @@ export const ReportsTab: React.FC = () => {
               onClick={() => setViewMode('student_cards')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 viewMode === 'student_cards'
-                  ? 'bg-gradient-to-r from-[#d4af37] to-[#e5c158] text-[#02130c] shadow-md font-black'
-                  : 'text-gray-300 hover:text-white'
+                  ? 'bg-[#064e3b] text-white shadow-sm'
+                  : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
               }`}
             >
               <UserCheck className="w-3.5 h-3.5" />
@@ -503,15 +488,14 @@ export const ReportsTab: React.FC = () => {
             </button>
           </div>
 
-          {/* Search bar */}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#d4af37] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#9a7418] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="ค้นหาชื่อ หรือเลขที่..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full sm:w-64 bg-[#02140d] border border-[#d4af37]/30 focus:border-[#d4af37] rounded-xl pl-8 pr-3 py-1.5 text-xs text-[#fcfbf7] outline-none"
+              className="w-full sm:w-64 frosted-input rounded-xl pl-8 pr-3 py-1.5 text-xs outline-none"
             />
           </div>
         </div>
@@ -519,25 +503,24 @@ export const ReportsTab: React.FC = () => {
 
       {/* VIEW 1: CLASSROOM TABLE VIEW (Also Printable A4 Document) */}
       {viewMode === 'class_table' && (
-        <div className="bg-white text-gray-900 rounded-3xl p-4 sm:p-8 shadow-2xl border border-gray-200 print-a4-page">
-          {/* Quick Toolbar above Table (Hidden on Print) */}
-          <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-gray-200">
-            <span className="text-xs font-bold text-gray-600 flex items-center gap-1.5">
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" /> ตารางสรุปเวลาเรียนทุกสถานะ ({filteredReportData.length} คน)
+        <div className="bg-white text-gray-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-[#e6e0d0] print-a4-page">
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-[#ece6d8]">
+            <span className="text-xs font-bold text-[#4a574f] flex items-center gap-1.5">
+              <FileSpreadsheet className="w-4 h-4 text-[#059669]" /> ตารางสรุปเวลาเรียนทุกสถานะ ({filteredReportData.length} คน)
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleExportExcel}
-                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-300 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="px-3 py-1.5 bg-[#faf9f5] hover:bg-[#f2ede0] text-[#0f291e] text-xs font-bold rounded-xl border border-[#dfd7c2] transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="ส่งออกเป็น Excel"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-600" /> ส่งออก Excel
+                <Download className="w-3.5 h-3.5 text-[#059669]" /> ส่งออก Excel
               </button>
               <button
                 type="button"
                 onClick={handlePrint}
-                className="px-3.5 py-1.5 bg-gradient-to-r from-[#d4af37] to-[#e5c158] hover:brightness-105 text-[#02130c] text-xs font-black rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="luxury-btn-gold px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="เปิดหน้าต่างพิมพ์ A4 หรือดาวน์โหลดเป็น PDF"
               >
                 <Printer className="w-3.5 h-3.5" /> พิมพ์ A4 / ส่งออก PDF
@@ -545,7 +528,6 @@ export const ReportsTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Document Header */}
           <div className="text-center pb-5 border-b-2 border-gray-800">
             <h2 className="text-lg sm:text-2xl font-black text-gray-900">{reportTitle}</h2>
             <p className="text-xs sm:text-sm font-semibold text-gray-700 mt-1">
@@ -556,17 +538,15 @@ export const ReportsTab: React.FC = () => {
             </p>
           </div>
 
-          {/* Report Content Table with ALL statuses + Attended Dates Column */}
           <div className="mt-5 overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-left text-xs border-collapse tabular-nums">
               <thead>
                 <tr className="bg-emerald-950 text-white font-bold">
                   <th className="py-2.5 px-2 border border-emerald-900 text-center whitespace-nowrap">เลขที่</th>
                   <th className="py-2.5 px-2 border border-emerald-900 whitespace-nowrap">รหัส</th>
                   <th className="py-2.5 px-3 border border-emerald-900 whitespace-nowrap min-w-[140px]">ชื่อ-นามสกุล</th>
                   <th className="py-2.5 px-3 border border-emerald-900 text-left whitespace-nowrap min-w-[180px]">วันที่เข้าเรียน (วัน/ด./ป.)</th>
-                  
-                  {/* Dynamic Status Columns for every status */}
+
                   {statuses.map(st => (
                     <th
                       key={st.id}
@@ -592,7 +572,6 @@ export const ReportsTab: React.FC = () => {
                       {d.student.name}
                     </td>
 
-                    {/* Attended Dates in Thai Slash Format (e.g., 15/ก.ย./69) */}
                     <td className="py-2 px-2.5 border border-gray-300 text-left">
                       {d.attendedDatesFormatted.length > 0 ? (
                         <div className="flex flex-wrap gap-1 max-w-[240px]">
@@ -611,7 +590,6 @@ export const ReportsTab: React.FC = () => {
                       )}
                     </td>
 
-                    {/* Dynamic Counts for each status */}
                     {statuses.map(st => {
                       const count = d.countsByStatus[st.code] || 0;
                       return (
@@ -654,7 +632,6 @@ export const ReportsTab: React.FC = () => {
                   </tr>
                 ))}
 
-                {/* Total Row */}
                 <tr className="bg-gray-100 font-bold border-t-2 border-gray-800">
                   <td colSpan={4} className="py-2.5 px-3 border border-gray-300 text-right text-xs font-black text-gray-900">
                     รวมจำนวนครั้งทั้งห้อง:
@@ -673,7 +650,6 @@ export const ReportsTab: React.FC = () => {
             </table>
           </div>
 
-          {/* Official Signatures footer */}
           <div className="mt-10 pt-5 grid grid-cols-2 gap-8 text-center text-xs text-gray-700">
             <div>
               <div className="w-48 border-b border-gray-400 mx-auto mb-2" />
@@ -690,27 +666,26 @@ export const ReportsTab: React.FC = () => {
         </div>
       )}
 
-      {/* VIEW 2: DAILY MATRIX VIEW (ตารางเช็กชื่อรายวัน ระบุวันที่ 15/ก.ย./69) */}
+      {/* VIEW 2: DAILY MATRIX VIEW */}
       {viewMode === 'daily_matrix' && (
-        <div className="bg-white text-gray-900 rounded-3xl p-4 sm:p-8 shadow-2xl border border-gray-200 print-a4-page">
-          {/* Quick Toolbar above Table */}
-          <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-gray-200">
-            <span className="text-xs font-bold text-gray-600 flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-emerald-600" /> ตารางเช็กชื่อรายวันแบบระบุวันที่ ({datesInRange.length} วันที่มีการสอน | {filteredReportData.length} คน)
+        <div className="bg-white text-gray-900 rounded-3xl p-4 sm:p-8 shadow-sm border border-[#e6e0d0] print-a4-page">
+          <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-[#ece6d8]">
+            <span className="text-xs font-bold text-[#4a574f] flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 text-[#059669]" /> ตารางเช็กชื่อรายวันแบบระบุวันที่ ({datesInRange.length} วันที่มีการสอน | {filteredReportData.length} คน)
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleExportExcel}
-                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-800 text-xs font-bold rounded-xl border border-gray-300 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="px-3 py-1.5 bg-[#faf9f5] hover:bg-[#f2ede0] text-[#0f291e] text-xs font-bold rounded-xl border border-[#dfd7c2] transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="ส่งออกเป็น Excel พร้อมคอลัมน์วันที่"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-600" /> ส่งออก Excel
+                <Download className="w-3.5 h-3.5 text-[#059669]" /> ส่งออก Excel
               </button>
               <button
                 type="button"
                 onClick={handlePrint}
-                className="px-3.5 py-1.5 bg-gradient-to-r from-[#d4af37] to-[#e5c158] hover:brightness-105 text-[#02130c] text-xs font-black rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="luxury-btn-gold px-3.5 py-1.5 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="เปิดหน้าต่างพิมพ์ A4 หรือดาวน์โหลดเป็น PDF"
               >
                 <Printer className="w-3.5 h-3.5" /> พิมพ์ A4 / ส่งออก PDF
@@ -718,7 +693,6 @@ export const ReportsTab: React.FC = () => {
             </div>
           </div>
 
-          {/* Document Header */}
           <div className="text-center pb-5 border-b-2 border-gray-800">
             <h2 className="text-lg sm:text-2xl font-black text-gray-900">{reportTitle} (รายวัน)</h2>
             <p className="text-xs sm:text-sm font-semibold text-gray-700 mt-1">
@@ -729,22 +703,19 @@ export const ReportsTab: React.FC = () => {
             </p>
           </div>
 
-          {/* Daily Matrix Table */}
           <div className="mt-5 overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full text-left text-xs border-collapse tabular-nums">
               <thead>
                 <tr className="bg-emerald-950 text-white font-bold">
                   <th className="py-2 px-2 border border-emerald-900 text-center whitespace-nowrap w-8">เลขที่</th>
                   <th className="py-2 px-2 border border-emerald-900 whitespace-nowrap w-14">รหัส</th>
                   <th className="py-2 px-3 border border-emerald-900 whitespace-nowrap min-w-[130px]">ชื่อ-นามสกุล</th>
-                  
-                  {/* Attended Dates Column (วัน/ด./ป.) */}
+
                   <th className="py-2 px-3 border border-emerald-900 text-left whitespace-nowrap min-w-[170px] bg-emerald-900 text-amber-200">
                     <div>วันที่เข้าเรียน (วัน/ด./ป.)</div>
-                    <div className="text-[9.5px] font-normal text-gray-300">ระบุวันเข้าเรียนรูปแบบทับ</div>
+                    <div className="text-[9.5px] font-normal text-emerald-100/80">ระบุวันเข้าเรียนรูปแบบทับ</div>
                   </th>
 
-                  {/* Daily Date Columns formatted as 15/ก.ย./69 with VERTICAL orientation */}
                   {datesInRange.length > 0 ? (
                     datesInRange.map(dateStr => {
                       const dayOfWeek = getThaiDayOfWeek(dateStr);
@@ -801,7 +772,7 @@ export const ReportsTab: React.FC = () => {
                       );
                     })
                   ) : (
-                    <th className="py-2 px-3 border border-emerald-900 text-center text-gray-300">
+                    <th className="py-2 px-3 border border-emerald-900 text-center text-emerald-100">
                       ไม่มีวันที่บันทึกในช่วงนี้
                     </th>
                   )}
@@ -820,7 +791,6 @@ export const ReportsTab: React.FC = () => {
                     <td className="py-2 px-2 border border-gray-300 font-mono text-gray-600 text-[11px]">{d.student.studentCode || '-'}</td>
                     <td className="py-2 px-3 border border-gray-300 font-medium text-gray-900">{d.student.name}</td>
 
-                    {/* Attended Dates Column with badges */}
                     <td className="py-1.5 px-2.5 border border-gray-300 text-left">
                       {d.attendedDatesFormatted.length > 0 ? (
                         <div className="flex flex-wrap gap-1 max-w-[240px]">
@@ -838,7 +808,6 @@ export const ReportsTab: React.FC = () => {
                       )}
                     </td>
 
-                    {/* Status badges for each date */}
                     {datesInRange.length > 0 ? (
                       datesInRange.map(dateStr => {
                         const rec = d.recordsByDate[dateStr];
@@ -851,9 +820,20 @@ export const ReportsTab: React.FC = () => {
                           >
                             {rec ? (
                               <span
-                                className={`inline-block px-1 py-0.5 rounded text-[10px] font-black ${
-                                  st?.bgColor || 'bg-gray-100 text-gray-800'
-                                }`}
+                                className="inline-block px-1 py-0.5 rounded text-[10px] font-black border"
+                                style={
+                                  st
+                                    ? {
+                                        backgroundColor: `${st.color}18`,
+                                        borderColor: `${st.color}45`,
+                                        color: st.color
+                                      }
+                                    : {
+                                        backgroundColor: '#f3f4f6',
+                                        borderColor: '#d1d5db',
+                                        color: '#1f2937'
+                                      }
+                                }
                                 title={`${formatThaiSlashDate(dateStr)}: ${st?.label || statusText}${rec.note ? ` (${rec.note})` : ''}`}
                               >
                                 {statusText}
@@ -891,7 +871,6 @@ export const ReportsTab: React.FC = () => {
                   </tr>
                 ))}
 
-                {/* Daily Total Row: Count students present on each date (ดูรวมเป็นห้องได้) */}
                 {datesInRange.length > 0 && (
                   <tr className="bg-gray-100 font-bold border-t-2 border-gray-800">
                     <td colSpan={4} className="py-2.5 px-3 border border-gray-300 text-right text-xs font-black text-gray-900">
@@ -915,7 +894,6 @@ export const ReportsTab: React.FC = () => {
             </table>
           </div>
 
-          {/* Official Signatures footer */}
           <div className="mt-10 pt-5 grid grid-cols-2 gap-8 text-center text-xs text-gray-700">
             <div>
               <div className="w-48 border-b border-gray-400 mx-auto mb-2" />
@@ -932,91 +910,103 @@ export const ReportsTab: React.FC = () => {
         </div>
       )}
 
-      {/* VIEW 3: INDIVIDUAL STUDENT CARDS VIEW (แบบรายคน) */}
+      {/* VIEW 3: INDIVIDUAL STUDENT CARDS VIEW */}
       {viewMode === 'student_cards' && (
         <div className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
             {filteredReportData.map(d => (
               <div
                 key={d.student.id}
-                className="starry-canvas-card rounded-3xl p-4 border border-[#d4af37]/25 shadow-lg hover:border-[#d4af37]/60 transition-all flex flex-col justify-between"
+                className="starry-canvas-card rounded-3xl p-4 hover:border-[#c9a227] transition-all flex flex-col justify-between"
               >
                 <div>
-                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-white/10">
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-[#ece6d8]">
                     <div className="flex items-center gap-2">
-                      <span className="w-8 h-8 rounded-xl bg-[#d4af37]/20 border border-[#d4af37]/40 flex items-center justify-center text-[#f3d375] font-black text-xs shrink-0">
+                      <span className="w-8 h-8 rounded-xl bg-[#faf5e6] border border-[#dec98b] flex items-center justify-center text-[#8f6d18] font-black text-xs shrink-0 tabular-nums">
                         {d.student.studentNumber}
                       </span>
-                      <div>
-                        <h4 className="font-bold text-sm text-white leading-tight">
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-sm text-[#0f291e] leading-tight">
                           {d.student.name}
                         </h4>
-                        <span className="text-[11px] text-gray-400 font-mono">
+                        <span className="text-[11px] text-[#6b7770] font-mono block">
                           {d.student.studentCode || 'ไม่มีรหัส'}
                         </span>
+                        {(d.student.representativeBadges?.length || 0) > 0 && (
+                          <div className="mt-1">
+                            <StudentMascotBadges
+                              badgeIds={d.student.representativeBadges}
+                              note={d.student.representativeNote}
+                              compact
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-lg text-xs font-black border ${
+                    <span className={`px-2 py-0.5 rounded-lg text-xs font-black border tabular-nums ${
                       d.attendancePct >= 80
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                        : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border-rose-200'
                     }`}>
                       {d.attendancePct}%
                     </span>
                   </div>
 
-                  {/* Summary of ALL statuses for this student */}
                   <div className="mt-3 space-y-1.5">
-                    <span className="text-[11px] font-bold text-[#d4af37]">สรุปสถานะการเข้าเรียน:</span>
+                    <span className="text-[11px] font-bold text-[#8f6d18]">สรุปสถานะการเข้าเรียน:</span>
                     <div className="grid grid-cols-4 gap-1.5">
                       {statuses.map(st => {
                         const count = d.countsByStatus[st.code] || 0;
                         return (
                           <div
                             key={st.id}
-                            className={`p-1.5 rounded-xl border text-center ${st.bgColor}`}
+                            className="p-1.5 rounded-xl border text-center"
+                            style={{
+                              backgroundColor: `${st.color}12`,
+                              borderColor: `${st.color}40`,
+                              color: st.color
+                            }}
                           >
-                            <p className="text-[10px] font-bold truncate opacity-80">{st.code}</p>
-                            <p className="text-xs font-black">{count} <span className="text-[9px] font-normal">วัน</span></p>
+                            <p className="text-[10px] font-bold truncate">{st.code}</p>
+                            <p className="text-xs font-black tabular-nums">{count} <span className="text-[9px] font-normal">วัน</span></p>
                           </div>
                         );
                       })}
                     </div>
                   </div>
 
-                  {/* Dates of Attendance in Thai Slash Format */}
                   <div className="mt-3 space-y-1">
-                    <span className="text-[11px] font-bold text-[#d4af37]">วันที่เข้าเรียน (วัน/ด./ป.):</span>
+                    <span className="text-[11px] font-bold text-[#8f6d18]">วันที่เข้าเรียน (วัน/ด./ป.):</span>
                     {d.attendedDatesFormatted.length > 0 ? (
                       <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto pr-1">
                         {d.attendedDatesFormatted.map((dtStr, idx) => (
                           <span
                             key={idx}
-                            className="px-1.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-[10px]"
+                            className="px-1.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[10px]"
                           >
                             {dtStr}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[11px] text-gray-400 italic">ไม่มีข้อมูลการเข้าเรียนในช่วงเวลานี้</p>
+                      <p className="text-[11px] text-[#6b7770] italic">ไม่มีข้อมูลการเข้าเรียนในช่วงเวลานี้</p>
                     )}
                   </div>
 
-                  <div className="mt-3 pt-2 border-t border-white/10 flex items-center justify-between text-xs">
-                    <span className="text-gray-400">เช็กทั้งหมด: <strong className="text-white">{d.totalRecorded}</strong> วัน</span>
-                    <span className="text-[#f3d375] font-bold">คะแนน: {d.totalScore}/{totalMaxScore}</span>
+                  <div className="mt-3 pt-2 border-t border-[#ece6d8] flex items-center justify-between text-xs tabular-nums">
+                    <span className="text-[#5c6860]">เช็กทั้งหมด: <strong className="text-[#0f291e]">{d.totalRecorded}</strong> วัน</span>
+                    <span className="text-[#8f6d18] font-bold">คะแนน: {d.totalScore}/{totalMaxScore}</span>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setSelectedStudentForDetail(d.student)}
-                  className="mt-3 w-full py-2 px-3 rounded-xl bg-gradient-to-r from-[#d4af37]/20 via-[#10b981]/20 to-[#d4af37]/20 hover:from-[#d4af37]/30 hover:to-[#10b981]/30 border border-[#d4af37]/40 text-[#fcfbf7] font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                  className="mt-3 w-full py-2 px-3 rounded-xl bg-[#faf5e6] hover:bg-[#f2e7c8] border border-[#dec98b] text-[#0f291e] font-bold text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
                 >
-                  <Eye className="w-3.5 h-3.5 text-[#f3d375]" />
+                  <Eye className="w-3.5 h-3.5 text-[#9a7418]" />
                   <span>ดูรายละเอียดประวัติรายคน</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-3.5 h-3.5 text-[#8f6d18]" />
                 </button>
               </div>
             ))}

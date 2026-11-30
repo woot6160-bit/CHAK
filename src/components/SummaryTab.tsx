@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { useApp } from '../context/AppContext';
+import { useApp, getLocalDateString, isRecordForSubject } from '../context/AppContext';
 import { GradeSummaryModal } from './GradeSummaryModal';
 import * as XLSX from 'xlsx';
 import {
@@ -7,17 +7,12 @@ import {
   TrendingUp,
   Award,
   Clock,
-  CheckCircle,
-  AlertCircle,
   Search,
   Users,
-  Flame,
   Star,
-  Sparkles,
   ArrowUpDown,
   FileSpreadsheet,
-  Download,
-  Printer
+  Download
 } from 'lucide-react';
 
 export const SummaryTab: React.FC = () => {
@@ -28,9 +23,11 @@ export const SummaryTab: React.FC = () => {
     grades,
     selectedSchoolId,
     selectedClassId,
+    selectedSubjectId,
     setSelectedClassId,
     classRooms,
     schools,
+    subjects,
     addNotification
   } = useApp();
 
@@ -42,37 +39,38 @@ export const SummaryTab: React.FC = () => {
   const currentClass = classRooms.find(c => c.id === selectedClassId);
   const currentSchool = schools.find(s => s.id === selectedSchoolId);
 
-  // Filter students for current class
   const classStudents = useMemo(() => {
     return students
       .filter(s => s.classId === selectedClassId)
       .sort((a, b) => (parseInt(a.studentNumber) || 0) - (parseInt(b.studentNumber) || 0));
   }, [students, selectedClassId]);
 
-  // Class assignments & max total score
   const classAssignments = useMemo(() => {
-    return assignments.filter(a => a.classId === selectedClassId);
-  }, [assignments, selectedClassId]);
+    return assignments.filter(
+      a => a.classId === selectedClassId && isRecordForSubject(a.subjectId, selectedSubjectId, subjects)
+    );
+  }, [assignments, selectedClassId, selectedSubjectId, subjects]);
 
   const totalMaxScore = useMemo(() => {
     return classAssignments.reduce((sum, a) => sum + (a.maxScore || 0), 0);
   }, [classAssignments]);
 
-  // Total distinct dates recorded for this classroom
   const totalRecordedDays = useMemo(() => {
     const dates = new Set(
       attendanceRecords
-        .filter(r => r.classId === selectedClassId)
+        .filter(r => r.classId === selectedClassId && isRecordForSubject(r.subjectId, selectedSubjectId, subjects))
         .map(r => r.date)
     );
     return Math.max(1, dates.size);
-  }, [attendanceRecords, selectedClassId]);
+  }, [attendanceRecords, selectedClassId, selectedSubjectId, subjects]);
 
-  // Calculate Student aggregated metrics
   const studentMetrics = useMemo(() => {
     return classStudents.map(student => {
       const studentAttendance = attendanceRecords.filter(
-        r => r.classId === selectedClassId && r.studentId === student.id
+        r =>
+          r.classId === selectedClassId &&
+          isRecordForSubject(r.subjectId, selectedSubjectId, subjects) &&
+          r.studentId === student.id
       );
 
       const presentCount = studentAttendance.filter(r => r.status === 'มา' || r.status === 'ซ้อม' || r.status === 'On Hand').length;
@@ -83,7 +81,6 @@ export const SummaryTab: React.FC = () => {
       const totalRecorded = studentAttendance.length || 1;
       const attendancePct = Math.round((presentCount / Math.max(totalRecorded, 1)) * 100);
 
-      // Art Scores
       const studentGrades = grades.filter(
         g => g.studentId === student.id && classAssignments.some(a => a.id === g.assignmentId)
       );
@@ -104,11 +101,10 @@ export const SummaryTab: React.FC = () => {
         completedAssignments
       };
     });
-  }, [classStudents, attendanceRecords, grades, classAssignments, selectedClassId, totalMaxScore]);
+  }, [classStudents, attendanceRecords, grades, classAssignments, selectedClassId, selectedSubjectId, subjects, totalMaxScore]);
 
-  // Sort and filter
   const sortedAndFiltered = useMemo(() => {
-    let list = studentMetrics.filter(m => {
+    const list = studentMetrics.filter(m => {
       if (!searchTerm.trim()) return true;
       const t = searchTerm.toLowerCase();
       return (
@@ -142,7 +138,6 @@ export const SummaryTab: React.FC = () => {
     return list;
   }, [studentMetrics, searchTerm, sortField, sortAsc]);
 
-  // Classroom overview stats
   const classAvgAttendance = useMemo(() => {
     if (studentMetrics.length === 0) return 0;
     const sum = studentMetrics.reduce((s, m) => s + m.attendancePct, 0);
@@ -190,83 +185,88 @@ export const SummaryTab: React.FC = () => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'สรุปภาพรวมรายบุคคล');
 
-    const fileName = `ArtRoll_ภาพรวมนักเรียน_${currentClass?.name || 'Class'}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    const fileName = `ArtRoll_ภาพรวมนักเรียน_${currentClass?.name || 'Class'}_${getLocalDateString()}.xlsx`;
     XLSX.writeFile(wb, fileName);
     addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
   };
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {/* Overview Metric Banner in Emerald & Gold */}
+      {/* Overview Metric Banner */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
-        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 border border-[#d4af37]/25 shadow-lg flex items-center gap-3.5">
-          <div className="p-3 rounded-2xl bg-gradient-to-br from-[#021810] to-[#062f20] border border-[#10b981]/40 text-[#10b981] shadow-md">
+        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-[#065f46]">
             <Users className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[11px] text-gray-300 font-medium">นักเรียนทั้งหมด</p>
-            <p className="text-xl sm:text-2xl font-black text-[#fcfbf7] mt-0.5">{classStudents.length} <span className="text-xs font-normal text-gray-400">คน</span></p>
+            <p className="text-[11px] text-[#5c6860] font-semibold">นักเรียนทั้งหมด</p>
+            <p className="text-xl sm:text-2xl font-black text-[#0f291e] mt-0.5 tabular-nums">
+              {classStudents.length} <span className="text-xs font-medium text-[#6b7770]">คน</span>
+            </p>
           </div>
         </div>
 
-        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 border border-[#d4af37]/25 shadow-lg flex items-center gap-3.5">
-          <div className="p-3 rounded-2xl bg-gradient-to-br from-[#021810] to-[#062f20] border border-[#d4af37]/40 text-[#d4af37] shadow-md">
+        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="p-3 rounded-2xl bg-[#faf5e6] border border-[#dec98b] text-[#9a7418]">
             <TrendingUp className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[11px] text-gray-300 font-medium">อัตราเข้าเรียนเฉลี่ย</p>
-            <p className="text-xl sm:text-2xl font-black text-[#10b981] mt-0.5">{classAvgAttendance}%</p>
+            <p className="text-[11px] text-[#5c6860] font-semibold">อัตราเข้าเรียนเฉลี่ย</p>
+            <p className="text-xl sm:text-2xl font-black text-[#047857] mt-0.5 tabular-nums">{classAvgAttendance}%</p>
           </div>
         </div>
 
-        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 border border-[#d4af37]/25 shadow-lg flex items-center gap-3.5">
-          <div className="p-3 rounded-2xl bg-gradient-to-br from-[#021810] to-[#062f20] border border-[#d4af37]/40 text-[#f3d375] shadow-md">
+        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="p-3 rounded-2xl bg-[#faf5e6] border border-[#dec98b] text-[#9a7418]">
             <Award className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[11px] text-gray-300 font-medium">คะแนนเฉลี่ย</p>
-            <p className="text-xl sm:text-2xl font-black text-[#f3d375] mt-0.5">{classAvgScore} <span className="text-xs font-normal text-gray-400">/ {totalMaxScore}</span></p>
+            <p className="text-[11px] text-[#5c6860] font-semibold">คะแนนเฉลี่ย</p>
+            <p className="text-xl sm:text-2xl font-black text-[#8f6d18] mt-0.5 tabular-nums">
+              {classAvgScore} <span className="text-xs font-medium text-[#6b7770]">/ {totalMaxScore}</span>
+            </p>
           </div>
         </div>
 
-        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 border border-[#d4af37]/25 shadow-lg flex items-center gap-3.5">
-          <div className="p-3 rounded-2xl bg-gradient-to-br from-[#021810] to-[#062f20] border border-[#10b981]/40 text-[#10b981] shadow-md">
+        <div className="starry-canvas-card rounded-3xl p-4 sm:p-5 flex items-center gap-3.5">
+          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-[#065f46]">
             <Clock className="w-5 h-5" />
           </div>
           <div>
-            <p className="text-[11px] text-gray-300 font-medium">วันที่เช็กชื่อแล้ว</p>
-            <p className="text-xl sm:text-2xl font-black text-[#fcfbf7] mt-0.5">{totalRecordedDays} <span className="text-xs font-normal text-gray-400">วัน</span></p>
+            <p className="text-[11px] text-[#5c6860] font-semibold">วันที่เช็กชื่อแล้ว</p>
+            <p className="text-xl sm:text-2xl font-black text-[#0f291e] mt-0.5 tabular-nums">
+              {totalRecordedDays} <span className="text-xs font-medium text-[#6b7770]">วัน</span>
+            </p>
           </div>
         </div>
       </div>
 
       {/* Main Aggregated Table */}
-      <div className="starry-canvas-card rounded-3xl p-5 sm:p-6 border border-[#d4af37]/25 shadow-xl space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#d4af37]/20">
+      <div className="starry-canvas-card rounded-3xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#e8e2d2]">
           <div>
-            <h3 className="text-base sm:text-lg font-bold text-[#fcfbf7] flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-[#d4af37]" />
+            <h3 className="text-base sm:text-lg font-extrabold text-[#0f291e] flex items-center gap-2">
+              <BarChart3 className="w-5 h-5 text-[#9a7418]" />
               สรุปภาพรวมรายบุคคล (ประจำภาคเรียน)
             </h3>
-            <p className="text-xs text-gray-300">
-              ห้องเรียน: <strong className="text-[#10b981]">{currentClass?.name || '-'}</strong> | โรงเรียน: <strong className="text-[#d4af37]">{currentSchool?.name || '-'}</strong>
+            <p className="text-xs text-[#5c6860] mt-0.5">
+              ห้องเรียน: <strong className="text-[#065f46]">{currentClass?.name || '-'}</strong> | โรงเรียน: <strong className="text-[#8f6d18]">{currentSchool?.name || '-'}</strong>
             </p>
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
-            {/* Classroom Selector */}
-            <div className="flex items-center gap-1.5 bg-[#02140d]/90 px-3 py-2 rounded-2xl border border-[#d4af37]/35 shadow-inner text-xs">
-              <span className="text-[#d4af37] font-bold">ห้องเรียน:</span>
+            <div className="flex items-center gap-1.5 bg-[#faf9f5] px-3 py-2 rounded-2xl border border-[#dec98b] text-xs">
+              <span className="text-[#8f6d18] font-bold">ห้องเรียน:</span>
               <select
                 id="summary-class-select"
                 value={selectedClassId}
                 onChange={(e) => setSelectedClassId(e.target.value)}
-                className="bg-transparent text-[#fcfbf7] font-bold outline-none cursor-pointer text-xs"
+                className="bg-transparent text-[#0f291e] font-bold outline-none cursor-pointer text-xs"
               >
                 {classRooms
                   .filter(c => !selectedSchoolId || c.schoolId === selectedSchoolId)
                   .map(c => (
-                    <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                    <option key={c.id} value={c.id} className="bg-white text-[#0f291e]">
                       {c.name}
                     </option>
                   ))}
@@ -276,7 +276,7 @@ export const SummaryTab: React.FC = () => {
             <button
               id="btn-open-summary-grades-modal"
               onClick={() => setShowGradeSummaryModal(true)}
-              className="px-3.5 py-2 bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] text-white text-xs sm:text-sm font-bold rounded-2xl shadow-lg shadow-[#10b981]/25 hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="luxury-btn-emerald px-3.5 py-2 text-xs sm:text-sm font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
             >
               <FileSpreadsheet className="w-4 h-4 text-[#f3d375]" /> ตารางสรุปคะแนน & สอบ
             </button>
@@ -285,21 +285,20 @@ export const SummaryTab: React.FC = () => {
               type="button"
               id="btn-export-summary-excel"
               onClick={handleExportSummaryExcel}
-              className="px-3 py-2 bg-[#04281a] hover:bg-[#073d28] text-white border border-emerald-500/40 text-xs font-bold rounded-2xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+              className="px-3 py-2 bg-[#faf9f5] hover:bg-[#f2ede0] text-[#0f291e] border border-[#dfd7c2] text-xs font-bold rounded-2xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
               title="ส่งออกสรุปภาพรวมรายบุคคลเป็น Excel"
             >
-              <Download className="w-3.5 h-3.5 text-emerald-400" /> ส่งออก Excel
+              <Download className="w-3.5 h-3.5 text-[#059669]" /> ส่งออก Excel
             </button>
 
-            {/* Search bar */}
             <div className="relative">
-              <Search className="w-4 h-4 text-[#d4af37] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#9a7418] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="ค้นหาชื่อ หรือเลขที่..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="bg-[#02140d]/80 border border-[#d4af37]/30 focus:border-[#d4af37] rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm text-[#fcfbf7] outline-none transition-all"
+                className="frosted-input rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm outline-none transition-all"
               />
             </div>
           </div>
@@ -307,12 +306,12 @@ export const SummaryTab: React.FC = () => {
 
         {/* Student Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs sm:text-sm">
+          <table className="w-full text-left text-xs sm:text-sm tabular-nums">
             <thead>
-              <tr className="border-b border-[#d4af37]/20 text-[#d4af37] font-bold">
+              <tr className="border-b border-[#e6e0d0] bg-[#faf9f5] text-[#8f6d18] font-bold">
                 <th
                   onClick={() => toggleSort('studentNumber')}
-                  className="py-3 px-3 cursor-pointer hover:text-white transition-colors"
+                  className="py-3 px-3 cursor-pointer hover:text-[#0f291e] transition-colors rounded-tl-xl"
                 >
                   <div className="flex items-center gap-1">
                     <span>เลขที่</span>
@@ -326,7 +325,7 @@ export const SummaryTab: React.FC = () => {
                 <th className="py-3 px-3 text-center">ลา</th>
                 <th
                   onClick={() => toggleSort('attendancePct')}
-                  className="py-3 px-3 text-center cursor-pointer hover:text-white transition-colors"
+                  className="py-3 px-3 text-center cursor-pointer hover:text-[#0f291e] transition-colors"
                 >
                   <div className="flex items-center justify-center gap-1">
                     <span>% เข้าเรียน</span>
@@ -335,54 +334,54 @@ export const SummaryTab: React.FC = () => {
                 </th>
                 <th
                   onClick={() => toggleSort('totalScore')}
-                  className="py-3 px-3 text-right cursor-pointer hover:text-white transition-colors"
+                  className="py-3 px-3 text-right cursor-pointer hover:text-[#0f291e] transition-colors"
                 >
                   <div className="flex items-center justify-end gap-1">
                     <span>คะแนนสะสม</span>
                     <ArrowUpDown className="w-3 h-3" />
                   </div>
                 </th>
-                <th className="py-3 px-3 text-center">ผลการประเมิน</th>
+                <th className="py-3 px-3 text-center rounded-tr-xl">ผลการประเมิน</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
-              {sortedAndFiltered.map(({ student, presentCount, lateCount, absentCount, leaveCount, attendancePct, totalScore, completedAssignments }) => {
+            <tbody className="divide-y divide-[#efeadd]">
+              {sortedAndFiltered.map(({ student, presentCount, lateCount, absentCount, leaveCount, attendancePct, totalScore }) => {
                 const isGoodAttendance = attendancePct >= 80;
 
                 return (
-                  <tr key={student.id} className="hover:bg-white/[0.03] transition-colors">
-                    <td className="py-3.5 px-3 font-mono font-bold text-[#d4af37]">{student.studentNumber}</td>
-                    <td className="py-3.5 px-3 font-semibold text-[#fcfbf7]">
+                  <tr key={student.id} className="hover:bg-[#faf9f5] transition-colors">
+                    <td className="py-3.5 px-3 font-mono font-bold text-[#8f6d18]">{student.studentNumber}</td>
+                    <td className="py-3.5 px-3 font-semibold text-[#0f291e]">
                       {student.name}
-                      {student.studentCode && <span className="text-[11px] text-gray-400 font-normal ml-2 font-mono">({student.studentCode})</span>}
+                      {student.studentCode && <span className="text-[11px] text-[#6b7770] font-normal ml-2 font-mono">({student.studentCode})</span>}
                     </td>
-                    <td className="py-3.5 px-3 text-center font-bold text-emerald-400">{presentCount}</td>
-                    <td className="py-3.5 px-3 text-center font-bold text-amber-400">{lateCount}</td>
-                    <td className="py-3.5 px-3 text-center font-bold text-rose-400">{absentCount}</td>
-                    <td className="py-3.5 px-3 text-center font-bold text-blue-400">{leaveCount}</td>
+                    <td className="py-3.5 px-3 text-center font-bold text-emerald-700">{presentCount}</td>
+                    <td className="py-3.5 px-3 text-center font-bold text-amber-600">{lateCount}</td>
+                    <td className="py-3.5 px-3 text-center font-bold text-rose-600">{absentCount}</td>
+                    <td className="py-3.5 px-3 text-center font-bold text-blue-600">{leaveCount}</td>
                     <td className="py-3.5 px-3 text-center">
                       <span className={`px-2.5 py-1 rounded-xl text-xs font-bold border ${
                         isGoodAttendance
-                          ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                          : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-rose-50 border-rose-200 text-rose-700'
                       }`}>
                         {attendancePct}%
                       </span>
                     </td>
-                    <td className="py-3.5 px-3 text-right font-mono font-bold text-[#f3d375]">
-                      {totalScore} <span className="text-[11px] font-normal text-gray-400">/ {totalMaxScore}</span>
+                    <td className="py-3.5 px-3 text-right font-mono font-bold text-[#8f6d18]">
+                      {totalScore} <span className="text-[11px] font-normal text-[#6b7770]">/ {totalMaxScore}</span>
                     </td>
                     <td className="py-3.5 px-3 text-center">
                       {attendancePct >= 80 && totalScore >= totalMaxScore * 0.7 ? (
-                        <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#d4af37]/20 text-[#f3d375] border border-[#d4af37]/40 flex items-center justify-center gap-1">
-                          <Star className="w-3 h-3 text-[#d4af37]" /> ดีเยี่ยม (เกรด 4)
+                        <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#faf5e6] text-[#8f6d18] border border-[#dec98b] inline-flex items-center justify-center gap-1">
+                          <Star className="w-3 h-3 text-[#b08826]" /> ดีเยี่ยม (เกรด 4)
                         </span>
                       ) : attendancePct >= 80 ? (
-                        <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                           ผ่านเกณฑ์ปกติ
                         </span>
                       ) : (
-                        <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                        <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
                           ⚠️ เวลาเรียนไม่พอ
                         </span>
                       )}

@@ -13,6 +13,7 @@ import { db } from '../firebase';
 import {
   School,
   ClassRoom,
+  Subject,
   Student,
   AttendanceStatusConfig,
   AttendanceRecord,
@@ -20,14 +21,50 @@ import {
   SubmissionGrade,
   ExamRecord,
   ExamConfig,
+  ExamConfigRecord,
   NotificationItem
 } from '../types';
 import {
   DEFAULT_STATUSES,
+  DEFAULT_SUBJECTS,
   INITIAL_SCHOOLS,
   INITIAL_CLASSES,
   INITIAL_STUDENTS
 } from '../data/initialData';
+
+export const DEFAULT_SUBJECT_ID = DEFAULT_SUBJECTS[0].id;
+
+export function isRecordForSubject(
+  recordSubjectId: string | undefined,
+  activeSubjectId: string,
+  subjects: Subject[]
+): boolean {
+  if (!activeSubjectId) return true;
+  if (recordSubjectId) return recordSubjectId === activeSubjectId;
+  const isPrimarySubject =
+    activeSubjectId === DEFAULT_SUBJECT_ID ||
+    (!subjects.some(s => s.id === DEFAULT_SUBJECT_ID) && activeSubjectId === subjects[0]?.id);
+  return isPrimarySubject;
+}
+
+export function buildSubjectScopedId(
+  prefix: string,
+  scopeId: string,
+  studentId: string,
+  subjectId?: string
+): string {
+  if (subjectId && subjectId !== DEFAULT_SUBJECT_ID) {
+    return `${prefix}_${scopeId}_${subjectId}_${studentId}`;
+  }
+  return `${prefix}_${scopeId}_${studentId}`;
+}
+
+export function getSubjectStorageSuffix(classId: string, subjectId?: string): string {
+  if (subjectId && subjectId !== DEFAULT_SUBJECT_ID) {
+    return `${classId}_${subjectId}`;
+  }
+  return classId;
+}
 
 // Helper to sanitize payload for Firestore (Firestore strictly rejects `undefined` values)
 export function sanitizeForFirestore<T extends Record<string, any>>(data: T, isUpdate = false): Record<string, any> {
@@ -47,9 +84,27 @@ export function sanitizeForFirestore<T extends Record<string, any>>(data: T, isU
   return clean;
 }
 
+// Local YYYY-MM-DD formatter (avoids UTC off-by-one bug in Thailand UTC+7 early mornings)
+export function getLocalDateString(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function safeReadLocalStorage<T>(key: string, fallback: T): T {
+  try {
+    const saved = localStorage.getItem(key);
+    return saved ? (JSON.parse(saved) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 interface AppContextType {
   schools: School[];
   classRooms: ClassRoom[];
+  subjects: Subject[];
   students: Student[];
   statuses: AttendanceStatusConfig[];
   attendanceRecords: AttendanceRecord[];
@@ -57,17 +112,25 @@ interface AppContextType {
   grades: SubmissionGrade[];
   isOnline: boolean;
   isSyncing: boolean;
+  lastSyncedAt: number | null;
   selectedSchoolId: string;
   selectedClassId: string;
+  selectedSubjectId: string;
   selectedDate: string;
   setSelectedSchoolId: (id: string) => void;
   setSelectedClassId: (id: string) => void;
+  setSelectedSubjectId: (id: string) => void;
   setSelectedDate: (date: string) => void;
 
   // School actions
   addSchool: (name: string, code?: string) => Promise<void>;
   updateSchool: (id: string, name: string, code?: string) => Promise<void>;
   deleteSchool: (id: string) => Promise<void>;
+
+  // Subject actions
+  addSubject: (name: string, code?: string, color?: string) => Promise<string>;
+  updateSubject: (id: string, data: Partial<Subject>) => Promise<void>;
+  deleteSubject: (id: string) => Promise<void>;
 
   // Classroom actions
   addClassRoom: (schoolId: string, name: string, gradeLevel?: string, term?: string) => Promise<void>;
@@ -95,12 +158,14 @@ interface AppContextType {
   addAssignment: (assignment: Omit<ArtAssignment, 'id'>) => Promise<void>;
   updateAssignment: (id: string, assignment: Partial<ArtAssignment>) => Promise<void>;
   deleteAssignment: (id: string) => Promise<void>;
-  saveGrade: (grade: Omit<SubmissionGrade, 'id'>) => Promise<void>;
+  saveGrade: (grade: Omit<SubmissionGrade, 'id'>, silent?: boolean) => Promise<void>;
 
   // Exam actions
   examRecords: ExamRecord[];
+  examConfigs: ExamConfigRecord[];
   saveExamRecord: (record: Omit<ExamRecord, 'id'> & { id?: string }) => Promise<void>;
   batchSaveExamRecords: (records: (Omit<ExamRecord, 'id'> & { id?: string })[]) => Promise<void>;
+  saveExamConfig: (classId: string, subjectId: string | undefined, config: ExamConfig) => Promise<void>;
 
   // Notifications
   notifications: NotificationItem[];
@@ -120,66 +185,62 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 const LOCAL_STORAGE_KEY = 'ART_ROLL_LOCAL_DATA_V1';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Local state initialized with fallback
-  const [schools, setSchools] = useState<School[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_schools`);
-    return saved ? JSON.parse(saved) : INITIAL_SCHOOLS;
-  });
+  // Local state initialized with safe fallback
+  const [schools, setSchools] = useState<School[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_schools`, INITIAL_SCHOOLS)
+  );
 
-  const [classRooms, setClassRooms] = useState<ClassRoom[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_classes`);
-    return saved ? JSON.parse(saved) : INITIAL_CLASSES;
-  });
+  const [classRooms, setClassRooms] = useState<ClassRoom[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_classes`, INITIAL_CLASSES)
+  );
 
-  const [students, setStudents] = useState<Student[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_students`);
-    return saved ? JSON.parse(saved) : INITIAL_STUDENTS;
-  });
+  const [subjects, setSubjects] = useState<Subject[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_subjects`, DEFAULT_SUBJECTS)
+  );
 
-  const [statuses, setStatuses] = useState<AttendanceStatusConfig[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_statuses`);
-    return saved ? JSON.parse(saved) : DEFAULT_STATUSES;
-  });
+  const [students, setStudents] = useState<Student[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_students`, INITIAL_STUDENTS)
+  );
 
-  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_records`);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [statuses, setStatuses] = useState<AttendanceStatusConfig[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_statuses`, DEFAULT_STATUSES)
+  );
 
-  const [assignments, setAssignments] = useState<ArtAssignment[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_assignments`);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_records`, [])
+  );
 
-  const [grades, setGrades] = useState<SubmissionGrade[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_grades`);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [assignments, setAssignments] = useState<ArtAssignment[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_assignments`, [])
+  );
 
-  const [examRecords, setExamRecords] = useState<ExamRecord[]>(() => {
-    const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_exams`);
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [grades, setGrades] = useState<SubmissionGrade[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_grades`, [])
+  );
 
-  const [notifications, setNotifications] = useState<NotificationItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(`${LOCAL_STORAGE_KEY}_notifications`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [examRecords, setExamRecords] = useState<ExamRecord[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_exams`, [])
+  );
+
+  const [examConfigs, setExamConfigs] = useState<ExamConfigRecord[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_exam_configs`, [])
+  );
+
+  const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_notifications`, [])
+  );
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   // Selected filters
   const [selectedSchoolId, setSelectedSchoolId] = useState<string>('');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
-  });
+  const [selectedSubjectId, setSelectedSubjectId] = useState<string>(() =>
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_selected_subject`, DEFAULT_SUBJECT_ID)
+  );
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateString());
 
   // Robust synchronized setters for School and Classroom
   const handleSetSelectedClassId = (classId: string) => {
@@ -222,6 +283,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [selectedSchoolId, classRooms, selectedClassId]);
 
+  useEffect(() => {
+    if (subjects.length > 0 && (!selectedSubjectId || !subjects.some(s => s.id === selectedSubjectId))) {
+      setSelectedSubjectId(subjects[0].id);
+    }
+  }, [subjects, selectedSubjectId]);
+
+  useEffect(() => {
+    if (selectedSubjectId) {
+      localStorage.setItem(`${LOCAL_STORAGE_KEY}_selected_subject`, JSON.stringify(selectedSubjectId));
+    }
+  }, [selectedSubjectId]);
+
   // Online / Offline tracking
   useEffect(() => {
     const handleOnline = () => {
@@ -251,6 +324,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [classRooms]);
 
   useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_subjects`, JSON.stringify(subjects));
+  }, [subjects]);
+
+  useEffect(() => {
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_students`, JSON.stringify(students));
   }, [students]);
 
@@ -273,6 +350,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_exams`, JSON.stringify(examRecords));
   }, [examRecords]);
+
+  useEffect(() => {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY}_exam_configs`, JSON.stringify(examConfigs));
+  }, [examConfigs]);
 
   useEffect(() => {
     localStorage.setItem(`${LOCAL_STORAGE_KEY}_notifications`, JSON.stringify(notifications));
@@ -309,6 +390,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('Firestore classes offline/listen error:', error);
     });
 
+    const unsubSubjects = onSnapshot(collection(db, 'subjects'), (snapshot) => {
+      if (!snapshot.empty) {
+        const loaded: Subject[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Subject));
+        loaded.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        setSubjects(loaded);
+      } else {
+        DEFAULT_SUBJECTS.forEach((subj, idx) => {
+          setDoc(doc(db, 'subjects', subj.id), sanitizeForFirestore({ ...subj, createdAt: idx + 1 }));
+        });
+      }
+    }, (error) => {
+      console.warn('Firestore subjects offline/listen error:', error);
+    });
+
     const unsubStudents = onSnapshot(collection(db, 'students'), (snapshot) => {
       if (!snapshot.empty) {
         const loaded: Student[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Student));
@@ -340,6 +435,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubAttendance = onSnapshot(collection(db, 'attendance'), (snapshot) => {
       const loaded: AttendanceRecord[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as AttendanceRecord));
       setAttendanceRecords(loaded);
+      setLastSyncedAt(Date.now());
     }, (error) => {
       console.warn('Firestore attendance error:', error);
     });
@@ -347,6 +443,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubAssignments = onSnapshot(collection(db, 'assignments'), (snapshot) => {
       const loaded: ArtAssignment[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ArtAssignment));
       setAssignments(loaded);
+      setLastSyncedAt(Date.now());
     }, (error) => {
       console.warn('Firestore assignments error:', error);
     });
@@ -354,6 +451,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubGrades = onSnapshot(collection(db, 'grades'), (snapshot) => {
       const loaded: SubmissionGrade[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as SubmissionGrade));
       setGrades(loaded);
+      setLastSyncedAt(Date.now());
       setIsSyncing(false);
     }, (error) => {
       console.warn('Firestore grades error:', error);
@@ -363,19 +461,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const unsubExams = onSnapshot(collection(db, 'exam_records'), (snapshot) => {
       const loaded: ExamRecord[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ExamRecord));
       setExamRecords(loaded);
+      setLastSyncedAt(Date.now());
     }, (error) => {
       console.warn('Firestore exam_records error:', error);
+    });
+
+    const unsubExamConfigs = onSnapshot(collection(db, 'exam_configs'), (snapshot) => {
+      const loaded: ExamConfigRecord[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ExamConfigRecord));
+      setExamConfigs(loaded);
+      setLastSyncedAt(Date.now());
+    }, (error) => {
+      console.warn('Firestore exam_configs error:', error);
     });
 
     return () => {
       unsubSchools();
       unsubClasses();
+      unsubSubjects();
       unsubStudents();
       unsubStatuses();
       unsubAttendance();
       unsubAssignments();
       unsubGrades();
       unsubExams();
+      unsubExamConfigs();
     };
   }, []);
 
@@ -452,6 +561,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Subject actions
+  const addSubject = async (name: string, code?: string, color?: string): Promise<string> => {
+    const id = 'subj-' + Date.now();
+    const newSubject: Subject = {
+      id,
+      name,
+      code: code || '',
+      color: color || '#047857',
+      createdAt: Date.now()
+    };
+    setSubjects(prev => [...prev, newSubject]);
+    addNotification('เพิ่มรายวิชา', `เพิ่มรายวิชา "${name}" เรียบร้อยแล้ว`, 'success');
+    try {
+      await setDoc(doc(db, 'subjects', id), sanitizeForFirestore(newSubject));
+    } catch (e) {
+      console.error(e);
+    }
+    return id;
+  };
+
+  const updateSubject = async (id: string, data: Partial<Subject>) => {
+    setSubjects(prev => prev.map(s => s.id === id ? { ...s, ...data } : s));
+    addNotification('แก้ไขรายวิชา', `อัปเดตรายวิชา "${data.name || ''}" แล้ว`, 'update');
+    try {
+      await setDoc(doc(db, 'subjects', id), sanitizeForFirestore(data, true), { merge: true });
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const deleteSubject = async (id: string) => {
+    if (subjects.length <= 1) {
+      addNotification('ไม่สามารถลบได้', 'ต้องมีรายวิชาอย่างน้อย 1 รายวิชาในระบบ', 'warning');
+      return;
+    }
+    const target = subjects.find(s => s.id === id);
+    setSubjects(prev => prev.filter(s => s.id !== id));
+    addNotification('ลบรายวิชา', `ลบรายวิชา "${target?.name || id}" เรียบร้อยแล้ว`, 'warning');
+    try {
+      await deleteDoc(doc(db, 'subjects', id));
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   const addClassRoom = async (schoolId: string, name: string, gradeLevel?: string, term?: string) => {
     const id = 'cls-' + Date.now();
     const newClass: ClassRoom = {
@@ -511,6 +665,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (studentData.lockedStatus === undefined && 'lockedStatus' in studentData) {
         delete updated.lockedStatus;
       }
+      if (studentData.representativeNote === undefined && 'representativeNote' in studentData) {
+        delete updated.representativeNote;
+      }
       return updated;
     }));
     addNotification('แก้ไขข้อมูลนักเรียน', `บันทึกการแก้ไขนักเรียนแล้ว`, 'update');
@@ -542,7 +699,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let replaced = 0;
     const batch = writeBatch(db);
 
-    const updatedStudentsList = [...students];
+    const replacedMap = new Map<string, Student>();
+    const createdList: Student[] = [];
 
     for (const item of newStudents) {
       const match = existingStudentsInClass.find(
@@ -560,16 +718,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const ref = doc(db, 'students', match.id);
           const updated = { ...match, ...item };
           batch.set(ref, sanitizeForFirestore(updated, true), { merge: true });
-          const idx = updatedStudentsList.findIndex(s => s.id === match.id);
-          if (idx !== -1) updatedStudentsList[idx] = updated;
+          replacedMap.set(match.id, updated);
         } else {
-          // duplicate / add anyway
           added++;
           const newId = 'std-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
           const createdStudent: Student = { id: newId, ...item, createdAt: Date.now() };
           const ref = doc(db, 'students', newId);
           batch.set(ref, sanitizeForFirestore(createdStudent));
-          updatedStudentsList.push(createdStudent);
+          createdList.push(createdStudent);
         }
       } else {
         added++;
@@ -577,11 +733,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const createdStudent: Student = { id: newId, ...item, createdAt: Date.now() };
         const ref = doc(db, 'students', newId);
         batch.set(ref, sanitizeForFirestore(createdStudent));
-        updatedStudentsList.push(createdStudent);
+        createdList.push(createdStudent);
       }
     }
 
-    setStudents(updatedStudentsList);
+    setStudents(prev => {
+      const next = prev.map(s => replacedMap.get(s.id) || s);
+      return [...next, ...createdList];
+    });
     addNotification('นำเข้ารายชื่อนักเรียน', `นำเข้าเสร็จสิ้น: เพิ่มใหม่ ${added}, แทนที่ ${replaced}, ข้าม ${skipped} คน`, 'success');
 
     try {
@@ -643,8 +802,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const buildAttendanceDocId = (date: string, studentId: string, subjectId?: string) => {
+    if (subjectId && subjectId !== DEFAULT_SUBJECT_ID) {
+      return `att_${date}_${subjectId}_${studentId}`;
+    }
+    return `att_${date}_${studentId}`;
+  };
+
   const recordAttendance = async (recordData: Omit<AttendanceRecord, 'id'>) => {
-    const id = `att_${recordData.date}_${recordData.studentId}`;
+    const id = buildAttendanceDocId(recordData.date, recordData.studentId, recordData.subjectId);
     const record: AttendanceRecord = { id, ...recordData };
     setAttendanceRecords(prev => {
       const idx = prev.findIndex(r => r.id === id);
@@ -664,23 +830,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const batchRecordAttendance = async (records: Omit<AttendanceRecord, 'id'>[]) => {
     const batch = writeBatch(db);
-    const updated = [...attendanceRecords];
-
-    for (const rec of records) {
-      const id = `att_${rec.date}_${rec.studentId}`;
+    const prepared: AttendanceRecord[] = records.map(rec => {
+      const id = buildAttendanceDocId(rec.date, rec.studentId, rec.subjectId);
       const record: AttendanceRecord = { id, ...rec };
       const ref = doc(db, 'attendance', id);
       batch.set(ref, sanitizeForFirestore(record, true), { merge: true });
+      return record;
+    });
 
-      const idx = updated.findIndex(r => r.id === id);
-      if (idx >= 0) {
-        updated[idx] = record;
-      } else {
-        updated.push(record);
-      }
-    }
-
-    setAttendanceRecords(updated);
+    setAttendanceRecords(prev => {
+      const map = new Map<string, AttendanceRecord>();
+      prev.forEach(r => map.set(r.id, r));
+      prepared.forEach(r => map.set(r.id, r));
+      return Array.from(map.values());
+    });
     addNotification('บันทึกเช็กชื่อ', `บันทึกเช็กชื่อทั้งหมด ${records.length} รายการแล้ว`, 'success');
 
     try {
@@ -733,7 +896,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const saveGrade = async (gradeData: Omit<SubmissionGrade, 'id'>) => {
+  const saveGrade = async (gradeData: Omit<SubmissionGrade, 'id'>, silent = false) => {
     const id = `grd_${gradeData.assignmentId}_${gradeData.studentId}`;
     const grade: SubmissionGrade = { id, ...gradeData, updatedAt: Date.now() };
     setGrades(prev => {
@@ -745,7 +908,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return [...prev, grade];
     });
-    addNotification('บันทึกคะแนน/ผลงาน', `บันทึกคะแนนเรียบร้อยแล้ว`, 'success');
+    if (!silent) {
+      addNotification('บันทึกคะแนน/ผลงาน', `บันทึกคะแนนเรียบร้อยแล้ว`, 'success');
+    }
     try {
       await setDoc(doc(db, 'grades', id), sanitizeForFirestore(grade, true), { merge: true });
     } catch (e) {
@@ -754,31 +919,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const saveExamRecord = async (recordData: Omit<ExamRecord, 'id'> & { id?: string }) => {
-    const id = recordData.id || `exam_${recordData.classId}_${recordData.studentId}`;
-    const record: ExamRecord = {
+    const id = recordData.id || buildSubjectScopedId('exam', recordData.classId, recordData.studentId, recordData.subjectId);
+    const payload: Partial<ExamRecord> & { id: string; studentId: string; classId: string; schoolId: string; updatedAt: number } = {
       id,
       studentId: recordData.studentId,
       classId: recordData.classId,
       schoolId: recordData.schoolId,
-      midtermScore: recordData.midtermScore !== undefined ? recordData.midtermScore : undefined,
-      finalScore: recordData.finalScore !== undefined ? recordData.finalScore : undefined,
-      affectiveScore: recordData.affectiveScore !== undefined ? recordData.affectiveScore : undefined,
-      note: recordData.note,
       updatedAt: Date.now()
     };
+    if ('subjectId' in recordData) payload.subjectId = recordData.subjectId;
+    if ('subjectName' in recordData) payload.subjectName = recordData.subjectName;
+    if ('midtermScore' in recordData) payload.midtermScore = recordData.midtermScore;
+    if ('finalScore' in recordData) payload.finalScore = recordData.finalScore;
+    if ('affectiveScore' in recordData) payload.affectiveScore = recordData.affectiveScore;
+    if ('note' in recordData) payload.note = recordData.note;
 
     setExamRecords(prev => {
       const idx = prev.findIndex(r => r.id === id);
       if (idx >= 0) {
         const next = [...prev];
-        next[idx] = { ...next[idx], ...record };
+        next[idx] = { ...next[idx], ...payload };
         return next;
       }
-      return [...prev, record];
+      return [...prev, payload as ExamRecord];
     });
 
     try {
-      await setDoc(doc(db, 'exam_records', id), sanitizeForFirestore(record, true), { merge: true });
+      await setDoc(doc(db, 'exam_records', id), sanitizeForFirestore(payload, true), { merge: true });
     } catch (e) {
       console.error(e);
     }
@@ -788,10 +955,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (recordsData.length === 0) return;
 
     const formattedRecords: ExamRecord[] = recordsData.map(r => ({
-      id: r.id || `exam_${r.classId}_${r.studentId}`,
+      id: r.id || buildSubjectScopedId('exam', r.classId, r.studentId, r.subjectId),
       studentId: r.studentId,
       classId: r.classId,
       schoolId: r.schoolId,
+      subjectId: r.subjectId,
+      subjectName: r.subjectName,
       midtermScore: r.midtermScore,
       finalScore: r.finalScore,
       affectiveScore: r.affectiveScore,
@@ -823,17 +992,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const saveExamConfig = async (classId: string, subjectId: string | undefined, config: ExamConfig) => {
+    if (!classId) return;
+    const cfgKey = getSubjectStorageSuffix(classId, subjectId);
+    const id = `cfg_${cfgKey}`;
+    const record: ExamConfigRecord = {
+      id,
+      classId,
+      subjectId: subjectId || DEFAULT_SUBJECT_ID,
+      midtermMax: config.midtermMax,
+      finalMax: config.finalMax,
+      affectiveMax: config.affectiveMax,
+      updatedAt: Date.now()
+    };
+
+    setExamConfigs(prev => {
+      const idx = prev.findIndex(c => c.id === id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = record;
+        return next;
+      }
+      return [...prev, record];
+    });
+
+    try {
+      localStorage.setItem(`artroll_exam_cfg_${cfgKey}_midterm`, String(config.midtermMax));
+      localStorage.setItem(`artroll_exam_cfg_${cfgKey}_final`, String(config.finalMax));
+      localStorage.setItem(`artroll_exam_cfg_${cfgKey}_affective`, String(config.affectiveMax));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    try {
+      await setDoc(doc(db, 'exam_configs', id), sanitizeForFirestore(record, true), { merge: true });
+    } catch (e) {
+      console.error('Save exam_config error:', e);
+    }
+  };
+
   return (
     <AppContext.Provider
       value={{
         schools,
         classRooms,
+        subjects,
         students,
         statuses,
         attendanceRecords,
         assignments,
         grades,
         examRecords,
+        examConfigs,
         notifications,
         isNotificationModalOpen,
         setIsNotificationModalOpen,
@@ -841,15 +1051,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closeNotificationModal,
         isOnline,
         isSyncing,
+        lastSyncedAt,
         selectedSchoolId,
         selectedClassId,
+        selectedSubjectId,
         selectedDate,
         setSelectedSchoolId: handleSetSelectedSchoolId,
         setSelectedClassId: handleSetSelectedClassId,
+        setSelectedSubjectId,
         setSelectedDate,
         addSchool,
         updateSchool,
         deleteSchool,
+        addSubject,
+        updateSubject,
+        deleteSubject,
         addClassRoom,
         updateClassRoom,
         deleteClassRoom,
@@ -870,6 +1086,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         saveGrade,
         saveExamRecord,
         batchSaveExamRecords,
+        saveExamConfig,
         addNotification,
         markNotificationRead,
         markAllNotificationsRead,

@@ -1,19 +1,25 @@
-import { AttendanceStatusConfig, School, ClassRoom, Student } from '../types';
+import { AttendanceStatusConfig, School, ClassRoom, Student, Subject } from '../types';
 
 export const DEFAULT_STATUSES: AttendanceStatusConfig[] = [
-  { id: 'status-1', code: 'มา', label: 'มาเรียน', color: '#10b981', bgColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40', borderColor: 'border-emerald-500' },
-  { id: 'status-2', code: 'ขาด', label: 'ขาดเรียน', color: '#ef4444', bgColor: 'bg-rose-500/20 text-rose-300 border-rose-500/40', borderColor: 'border-rose-500' },
-  { id: 'status-3', code: 'ลา', label: 'ลาป่วย/กิจ', color: '#3b82f6', bgColor: 'bg-blue-500/20 text-blue-300 border-blue-500/40', borderColor: 'border-blue-500' },
-  { id: 'status-4', code: 'สาย', label: 'มาสาย', color: '#f59e0b', bgColor: 'bg-amber-500/20 text-amber-300 border-amber-500/40', borderColor: 'border-amber-500' },
-  { id: 'status-5', code: 'ซ้อม', label: 'ไปซ้อมกิจกรรม', color: '#8b5cf6', bgColor: 'bg-purple-500/20 text-purple-300 border-purple-500/40', borderColor: 'border-purple-500' },
-  { id: 'status-6', code: 'ฝาก', label: 'ฝากงานไว้', color: '#06b6d4', bgColor: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40', borderColor: 'border-cyan-500' },
-  { id: 'status-7', code: 'หลบ', label: 'หลบ/โดดเรียน', color: '#ec4899', bgColor: 'bg-pink-500/20 text-pink-300 border-pink-500/40', borderColor: 'border-pink-500' },
-  { id: 'status-8', code: 'On Hand', label: 'On Hand (ทำงานส่ง)', color: '#ff7a18', bgColor: 'bg-[#ff7a18]/20 text-[#ffaa55] border-[#ff7a18]/40', borderColor: 'border-[#ff7a18]' },
+  { id: 'status-1', code: 'มา', label: 'มาเรียน', color: '#059669', bgColor: 'bg-emerald-50 text-emerald-800 border-emerald-300', borderColor: 'border-emerald-500' },
+  { id: 'status-2', code: 'ขาด', label: 'ขาดเรียน', color: '#dc2626', bgColor: 'bg-rose-50 text-rose-800 border-rose-300', borderColor: 'border-rose-500' },
+  { id: 'status-3', code: 'ลา', label: 'ลาป่วย/กิจ', color: '#2563eb', bgColor: 'bg-blue-50 text-blue-800 border-blue-300', borderColor: 'border-blue-500' },
+  { id: 'status-4', code: 'สาย', label: 'มาสาย', color: '#d97706', bgColor: 'bg-amber-50 text-amber-800 border-amber-300', borderColor: 'border-amber-500' },
+  { id: 'status-5', code: 'ซ้อม', label: 'ไปซ้อมกิจกรรม', color: '#7c3aed', bgColor: 'bg-purple-50 text-purple-800 border-purple-300', borderColor: 'border-purple-500' },
+  { id: 'status-6', code: 'ฝาก', label: 'ฝากงานไว้', color: '#0891b2', bgColor: 'bg-cyan-50 text-cyan-800 border-cyan-300', borderColor: 'border-cyan-500' },
+  { id: 'status-7', code: 'หลบ', label: 'หลบ/โดดเรียน', color: '#db2777', bgColor: 'bg-pink-50 text-pink-800 border-pink-300', borderColor: 'border-pink-500' },
+  { id: 'status-8', code: 'On Hand', label: 'On Hand (ทำงานส่ง)', color: '#ea580c', bgColor: 'bg-orange-50 text-orange-800 border-orange-300', borderColor: 'border-orange-500' },
 ];
 
 export const INITIAL_SCHOOLS: School[] = [
   { id: 'sch-1', name: 'โรงเรียนสาธิตศิลปศึกษา', code: 'ST-ART' },
   { id: 'sch-2', name: 'โรงเรียนวิจิตรศิลป์วิทยาการ', code: 'VJT-01' }
+];
+
+export const DEFAULT_SUBJECTS: Subject[] = [
+  { id: 'subj-1', code: 'ศ31101', name: 'ศิลปะ (ทัศนศิลป์)', color: '#047857' },
+  { id: 'subj-2', code: 'ศ31201', name: 'วาดเส้นและจิตรกรรม', color: '#b08826' },
+  { id: 'subj-3', code: 'ศ31202', name: 'ออกแบบและคอมพิวเตอร์กราฟิก', color: '#0369a1' }
 ];
 
 export const INITIAL_CLASSES: ClassRoom[] = [

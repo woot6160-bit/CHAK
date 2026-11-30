@@ -1,18 +1,13 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { useApp } from '../context/AppContext';
-import { ArtAssignment, Student, SubmissionGrade, ExamRecord } from '../types';
+import { useApp, isRecordForSubject, buildSubjectScopedId, getSubjectStorageSuffix } from '../context/AppContext';
+import { Student, ExamRecord } from '../types';
 import { exportElementToPdf } from '../utils/pdfExport';
+import { ScoreInput } from './ScoreInput';
 import * as XLSX from 'xlsx';
 import {
   Award,
   BookOpen,
-  Sparkles,
   School as SchoolIcon,
-  CheckCircle2,
-  AlertCircle,
-  HelpCircle,
-  TrendingUp,
-  Save,
   Edit3,
   Check,
   X,
@@ -20,12 +15,8 @@ import {
   Download,
   Printer,
   Search,
-  Filter,
   Sliders,
-  ShieldCheck,
-  RotateCcw,
-  CheckCheck,
-  Users
+  ShieldCheck
 } from 'lucide-react';
 
 interface CourseInfoConfig {
@@ -53,20 +44,24 @@ export const PP5CourseGradeReport: React.FC = () => {
     assignments,
     grades,
     examRecords,
+    examConfigs,
     attendanceRecords,
     selectedSchoolId,
     selectedClassId,
+    selectedSubjectId,
     setSelectedSchoolId,
     setSelectedClassId,
     schools,
     classRooms,
+    subjects,
     saveExamRecord,
+    saveExamConfig,
     addNotification
   } = useApp();
 
   const printRef = useRef<HTMLDivElement>(null);
 
-  // Active School and Classroom
+  // Active School, Classroom & Subject
   const currentSchool = useMemo(() => {
     return schools.find(s => s.id === selectedSchoolId) || schools[0];
   }, [schools, selectedSchoolId]);
@@ -81,34 +76,51 @@ export const PP5CourseGradeReport: React.FC = () => {
     return classRooms.find(c => c.id === selectedClassId) || currentSchoolClassrooms[0] || classRooms[0];
   }, [classRooms, currentSchoolClassrooms, selectedClassId]);
 
-  // Assignments for current class
+  const currentSubject = useMemo(() => {
+    return subjects.find(s => s.id === selectedSubjectId) || subjects[0];
+  }, [subjects, selectedSubjectId]);
+
+  const activeSubjectId = currentSubject?.id || selectedSubjectId;
+  const currentSubjectLabel = currentSubject
+    ? (currentSubject.code ? `${currentSubject.code} ${currentSubject.name}` : currentSubject.name)
+    : '';
+
+  // Assignments for current class & subject
   const classAssignments = useMemo(() => {
     if (!currentClass?.id) return [];
     return assignments
-      .filter(a => a.classId === currentClass.id)
+      .filter(a => a.classId === currentClass.id && isRecordForSubject(a.subjectId, activeSubjectId, subjects))
       .sort((a, b) => a.createdAt - b.createdAt);
-  }, [assignments, currentClass?.id]);
+  }, [assignments, currentClass?.id, activeSubjectId, subjects]);
 
   // Total Max Assignment Score directly from class assignments (e.g. 40 if assignments sum to 40)
   const totalAssignmentMax = useMemo(() => {
     return classAssignments.reduce((acc, a) => acc + (a.maxScore || 0), 0);
   }, [classAssignments]);
 
-  // Sync Exam Max Scores with GradeSummaryModal from localStorage
+  // Sync Exam Max Scores with GradeSummaryModal from localStorage (scoped per class & subject)
   const [midtermMax, setMidtermMax] = useState<number>(20);
   const [finalMax, setFinalMax] = useState<number>(30);
   const [affectiveMax, setAffectiveMax] = useState<number>(10);
 
   useEffect(() => {
     if (currentClass?.id) {
-      const savedMid = localStorage.getItem(`artroll_exam_cfg_${currentClass.id}_midterm`);
-      const savedFin = localStorage.getItem(`artroll_exam_cfg_${currentClass.id}_final`);
-      const savedAff = localStorage.getItem(`artroll_exam_cfg_${currentClass.id}_affective`);
-      setMidtermMax(savedMid ? Number(savedMid) : 20);
-      setFinalMax(savedFin ? Number(savedFin) : 30);
-      setAffectiveMax(savedAff ? Number(savedAff) : 10);
+      const cfgKey = getSubjectStorageSuffix(currentClass.id, activeSubjectId);
+      const firestoreCfg = examConfigs.find(c => c.id === `cfg_${cfgKey}`);
+      if (firestoreCfg) {
+        setMidtermMax(firestoreCfg.midtermMax ?? 20);
+        setFinalMax(firestoreCfg.finalMax ?? 30);
+        setAffectiveMax(firestoreCfg.affectiveMax ?? 10);
+      } else {
+        const savedMid = localStorage.getItem(`artroll_exam_cfg_${cfgKey}_midterm`);
+        const savedFin = localStorage.getItem(`artroll_exam_cfg_${cfgKey}_final`);
+        const savedAff = localStorage.getItem(`artroll_exam_cfg_${cfgKey}_affective`);
+        setMidtermMax(savedMid ? Number(savedMid) : 20);
+        setFinalMax(savedFin ? Number(savedFin) : 30);
+        setAffectiveMax(savedAff ? Number(savedAff) : 10);
+      }
     }
-  }, [currentClass?.id]);
+  }, [currentClass?.id, activeSubjectId, examConfigs]);
 
   // Formative & Grand Total Max
   const formativeMax = totalAssignmentMax + midtermMax + affectiveMax;
@@ -142,17 +154,18 @@ export const PP5CourseGradeReport: React.FC = () => {
 
   // Quick Inline Score Edit
   const [quickEditStudentId, setQuickEditStudentId] = useState<string | null>(null);
-  const [quickScores, setQuickScores] = useState<{ midterm: string; final: string; affective: string }>({
-    midterm: '',
-    final: '',
-    affective: ''
+  const [quickScores, setQuickScores] = useState<{ midterm: number | undefined; final: number | undefined; affective: number | undefined }>({
+    midterm: undefined,
+    final: undefined,
+    affective: undefined
   });
 
-  // Load saved config for current classroom
+  // Load saved config for current classroom & subject
   useEffect(() => {
     if (!currentClass?.id) return;
     try {
-      const saved = localStorage.getItem(`artroll_pp5_cfg_${currentClass.id}`);
+      const cfgKey = getSubjectStorageSuffix(currentClass.id, activeSubjectId);
+      const saved = localStorage.getItem(`artroll_pp5_cfg_${cfgKey}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         setCourseInfo(prev => ({
@@ -164,6 +177,8 @@ export const PP5CourseGradeReport: React.FC = () => {
       } else {
         setCourseInfo(prev => ({
           ...prev,
+          courseCode: currentSubject?.code || 'ศ21101',
+          courseName: currentSubject?.name || 'ทัศนศิลป์ 1 (ศิลปะ)',
           schoolName: currentSchool?.name || prev.schoolName,
           gradeLevel: currentClass.name || prev.gradeLevel
         }));
@@ -171,7 +186,7 @@ export const PP5CourseGradeReport: React.FC = () => {
     } catch (e) {
       console.warn('Error loading pp5 config:', e);
     }
-  }, [currentClass?.id, currentSchool?.name]);
+  }, [currentClass?.id, currentSchool?.name, activeSubjectId, currentSubject?.code, currentSubject?.name]);
 
   const handleSaveConfig = (newConfig: CourseInfoConfig, newMid: number, newFin: number, newAff: number) => {
     setCourseInfo(newConfig);
@@ -181,10 +196,13 @@ export const PP5CourseGradeReport: React.FC = () => {
 
     if (currentClass?.id) {
       try {
-        localStorage.setItem(`artroll_pp5_cfg_${currentClass.id}`, JSON.stringify(newConfig));
-        localStorage.setItem(`artroll_exam_cfg_${currentClass.id}_midterm`, String(newMid));
-        localStorage.setItem(`artroll_exam_cfg_${currentClass.id}_final`, String(newFin));
-        localStorage.setItem(`artroll_exam_cfg_${currentClass.id}_affective`, String(newAff));
+        const cfgKey = getSubjectStorageSuffix(currentClass.id, activeSubjectId);
+        localStorage.setItem(`artroll_pp5_cfg_${cfgKey}`, JSON.stringify(newConfig));
+        void saveExamConfig(currentClass.id, activeSubjectId, {
+          midtermMax: newMid,
+          finalMax: newFin,
+          affectiveMax: newAff
+        });
       } catch (e) {
         console.warn('Error saving pp5 config:', e);
       }
@@ -201,21 +219,23 @@ export const PP5CourseGradeReport: React.FC = () => {
       .sort((a, b) => (parseInt(a.studentNumber) || 0) - (parseInt(b.studentNumber) || 0));
   }, [students, currentClass?.id]);
 
-  // Exam records map for quick lookup
+  // Exam records map for quick lookup (scoped per class & subject)
   const examRecordsMap = useMemo(() => {
     const map = new Map<string, ExamRecord>();
     examRecords
-      .filter(r => r.classId === currentClass?.id)
+      .filter(r => r.classId === currentClass?.id && isRecordForSubject(r.subjectId, activeSubjectId, subjects))
       .forEach(r => map.set(r.studentId, r));
     return map;
-  }, [examRecords, currentClass?.id]);
+  }, [examRecords, currentClass?.id, activeSubjectId, subjects]);
 
-  // Attendance stats map: total days, present days, percentage
+  // Attendance stats map: total days, present days, percentage (scoped per class & subject)
   const attendanceStatsMap = useMemo(() => {
     const map = new Map<string, { totalDays: number; presentDays: number; pct: number }>();
     if (!currentClass?.id) return map;
 
-    const classRecords = attendanceRecords.filter(r => r.classId === currentClass.id);
+    const classRecords = attendanceRecords.filter(
+      r => r.classId === currentClass.id && isRecordForSubject(r.subjectId, activeSubjectId, subjects)
+    );
     const uniqueDates = Array.from(new Set(classRecords.map(r => r.date)));
     const totalRecordedDays = Math.max(uniqueDates.length, 1);
 
@@ -233,7 +253,7 @@ export const PP5CourseGradeReport: React.FC = () => {
     });
 
     return map;
-  }, [attendanceRecords, currentClass?.id, classStudents]);
+  }, [attendanceRecords, currentClass?.id, activeSubjectId, subjects, classStudents]);
 
   /**
    * Helper function: Calculate grade (0-4) according to Ministry of Education (สพฐ.) criteria
@@ -298,10 +318,10 @@ export const PP5CourseGradeReport: React.FC = () => {
         totalAssignmentScore += score;
       });
 
-      // Exam record scores
+      // Exam record scores (consistent with GradeSummaryModal: default 0 when not yet entered)
       const examRec = examRecordsMap.get(student.id);
       const midtermScore = examRec?.midtermScore !== undefined ? examRec.midtermScore : 0;
-      const affectiveScore = examRec?.affectiveScore !== undefined ? examRec.affectiveScore : affectiveMax;
+      const affectiveScore = examRec?.affectiveScore !== undefined ? examRec.affectiveScore : 0;
       const finalScore = examRec?.finalScore !== undefined ? examRec.finalScore : 0;
 
       // Attendance check
@@ -443,22 +463,25 @@ export const PP5CourseGradeReport: React.FC = () => {
     const rec = examRecordsMap.get(student.id);
     setQuickEditStudentId(student.id);
     setQuickScores({
-      midterm: rec?.midtermScore !== undefined ? String(rec.midtermScore) : '',
-      final: rec?.finalScore !== undefined ? String(rec.finalScore) : '',
-      affective: rec?.affectiveScore !== undefined ? String(rec.affectiveScore) : String(affectiveMax)
+      midterm: rec?.midtermScore,
+      final: rec?.finalScore,
+      affective: rec?.affectiveScore
     });
   };
 
   const handleSaveQuickScore = async () => {
     if (!quickEditStudentId || !currentClass?.id || !currentSchool?.id) return;
-    const mid = quickScores.midterm === '' ? undefined : Math.min(midtermMax, Math.max(0, Number(quickScores.midterm)));
-    const fin = quickScores.final === '' ? undefined : Math.min(finalMax, Math.max(0, Number(quickScores.final)));
-    const aff = quickScores.affective === '' ? undefined : Math.min(affectiveMax, Math.max(0, Number(quickScores.affective)));
+    const mid = quickScores.midterm === undefined ? 0 : Math.min(midtermMax, Math.max(0, quickScores.midterm));
+    const fin = quickScores.final === undefined ? 0 : Math.min(finalMax, Math.max(0, quickScores.final));
+    const aff = quickScores.affective === undefined ? 0 : Math.min(affectiveMax, Math.max(0, quickScores.affective));
 
     await saveExamRecord({
+      id: buildSubjectScopedId('exam', currentClass.id, quickEditStudentId, activeSubjectId),
       studentId: quickEditStudentId,
       classId: currentClass.id,
       schoolId: currentSchool.id,
+      subjectId: activeSubjectId,
+      subjectName: currentSubjectLabel,
       midtermScore: mid,
       finalScore: fin,
       affectiveScore: aff
@@ -606,25 +629,25 @@ export const PP5CourseGradeReport: React.FC = () => {
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* TOP CONTROLS & NAVIGATOR (Hidden in print) */}
-      <div className="no-print starry-canvas-card rounded-3xl p-4 sm:p-6 border border-[#d4af37]/30 shadow-2xl space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#d4af37]/20">
+      <div className="no-print starry-canvas-card rounded-3xl p-4 sm:p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#efeae0]">
           <div className="flex items-center gap-3">
-            <div className="p-3 rounded-2xl bg-gradient-to-br from-[#021810] to-[#0a3826] border border-[#d4af37]/45 text-[#d4af37] shadow-[0_0_15px_rgba(212,175,55,0.25)]">
-              <Award className="w-6 h-6 text-[#f3d375]" />
+            <div className="p-3 rounded-2xl bg-[#064e3b] border border-[#c9a227]/60 text-[#e6c568] shadow-sm">
+              <Award className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg sm:text-xl font-black text-white tracking-wide">
+                <h2 className="text-lg sm:text-xl font-black text-[#0f291e] tracking-wide">
                   แบบบันทึกผลการเรียนรายวิชา (ปพ.๕)
                 </h2>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 flex items-center gap-1">
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5" /> ตัดเกรดอัตโนมัติ (๐-๔) สพฐ.
                 </span>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#d4af37]/20 border border-[#d4af37]/40 text-[#f3d375]">
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#faf5e6] border border-[#dec98b] text-[#8f6d18]">
                   {courseInfo.courseCode} {courseInfo.courseName}
                 </span>
               </div>
-              <p className="text-xs text-gray-300 mt-1">
+              <p className="text-xs text-[#5c6860] mt-1">
                 ดึงคะแนนงานจากระบบโดยตรง คำนวณตัดเกรด 0-4 ทันที พร้อมตารางแจกแจงสถิติ และแบบฟอร์มลงนามตามระเบียบโรงเรียน
               </p>
             </div>
@@ -632,8 +655,8 @@ export const PP5CourseGradeReport: React.FC = () => {
 
           {/* School & Class Selectors */}
           <div className="flex items-center flex-wrap gap-2">
-            <div className="flex items-center gap-1.5 bg-[#031810] border border-[#d4af37]/40 rounded-xl px-3 py-2 shadow-inner">
-              <SchoolIcon className="w-4 h-4 text-[#d4af37] shrink-0" />
+            <div className="flex items-center gap-1.5 bg-[#faf9f5] border border-[#e2dccb] rounded-xl px-3 py-2 shadow-xs">
+              <SchoolIcon className="w-4 h-4 text-[#9a7418] shrink-0" />
               <select
                 value={selectedSchoolId}
                 onChange={(e) => {
@@ -644,25 +667,25 @@ export const PP5CourseGradeReport: React.FC = () => {
                     setSelectedClassId(matchingClasses[0].id);
                   }
                 }}
-                className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer max-w-[140px] truncate"
+                className="bg-transparent text-xs text-[#14201b] font-semibold focus:outline-none cursor-pointer max-w-[140px] truncate"
               >
                 {schools.map(s => (
-                  <option key={s.id} value={s.id} className="bg-[#031810] text-white">
+                  <option key={s.id} value={s.id} className="bg-white text-[#14201b]">
                     {s.name}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="flex items-center gap-1.5 bg-[#031810] border border-[#d4af37]/40 rounded-xl px-3 py-2 shadow-inner">
-              <BookOpen className="w-4 h-4 text-[#10b981] shrink-0" />
+            <div className="flex items-center gap-1.5 bg-[#faf9f5] border border-[#d6e4dd] rounded-xl px-3 py-2 shadow-xs">
+              <BookOpen className="w-4 h-4 text-[#047857] shrink-0" />
               <select
                 value={selectedClassId}
                 onChange={(e) => setSelectedClassId(e.target.value)}
-                className="bg-transparent text-xs text-white font-medium focus:outline-none cursor-pointer max-w-[130px] truncate"
+                className="bg-transparent text-xs text-[#14201b] font-semibold focus:outline-none cursor-pointer max-w-[130px] truncate"
               >
                 {currentSchoolClassrooms.map(c => (
-                  <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                  <option key={c.id} value={c.id} className="bg-white text-[#14201b]">
                     {c.name}
                   </option>
                 ))}
@@ -672,59 +695,57 @@ export const PP5CourseGradeReport: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowConfigModal(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-gradient-to-r from-[#d4af37]/20 to-[#10b981]/20 hover:from-[#d4af37]/35 hover:to-[#10b981]/35 border border-[#d4af37]/50 text-[#f3d375] text-xs font-bold transition-all shadow-md active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#faf5e6] hover:bg-[#f2e8cc] border border-[#dec98b] text-[#7c5d12] text-xs font-bold transition-all shadow-xs active:scale-95 cursor-pointer"
             >
-              <Sliders className="w-4 h-4" />
+              <Sliders className="w-4 h-4 text-[#9a7418]" />
               <span>ตั้งค่ารายวิชา & คะแนน</span>
             </button>
           </div>
         </div>
 
-        {/* Toolbar: Search, Filters, and Export Buttons */}
+        {/* Toolbar */}
         <div className="flex flex-col md:flex-row items-center justify-between gap-3 pt-1">
           <div className="flex items-center gap-2 w-full md:w-auto flex-wrap">
-            {/* Search */}
             <div className="relative flex-1 sm:w-64">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#9a7418] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="ค้นหาชื่อ, เลขที่ หรือรหัสประจำตัว..."
-                className="w-full pl-9 pr-3 py-1.5 bg-[#02130c] border border-gray-700 focus:border-[#d4af37] rounded-xl text-xs text-white focus:outline-none"
+                className="w-full pl-9 pr-3 py-1.5 bg-white border border-[#dfd8c8] focus:border-[#b08826] focus:ring-2 focus:ring-[#d4af37]/20 rounded-xl text-xs text-[#14201b] placeholder-[#9ca3af] focus:outline-none"
               />
             </div>
 
-            {/* Filter */}
-            <div className="flex items-center gap-1 bg-[#02130c] p-1 rounded-xl border border-gray-700 text-xs flex-wrap">
+            <div className="flex items-center gap-1 bg-[#faf9f5] p-1 rounded-xl border border-[#e5dfd0] text-xs flex-wrap">
               <button
                 onClick={() => setGradeFilter('all')}
-                className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
-                  gradeFilter === 'all' ? 'bg-[#d4af37] text-gray-950 font-bold' : 'text-gray-300 hover:text-white'
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium cursor-pointer ${
+                  gradeFilter === 'all' ? 'bg-[#065f46] text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                 }`}
               >
                 ทั้งหมด ({studentRows.length})
               </button>
               <button
                 onClick={() => setGradeFilter('pass')}
-                className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
-                  gradeFilter === 'pass' ? 'bg-emerald-600 text-white font-bold' : 'text-gray-300 hover:text-white'
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium cursor-pointer ${
+                  gradeFilter === 'pass' ? 'bg-emerald-600 text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                 }`}
               >
                 ผ่าน ({statistics.passedCount})
               </button>
               <button
                 onClick={() => setGradeFilter('honor')}
-                className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
-                  gradeFilter === 'honor' ? 'bg-amber-500 text-gray-950 font-bold' : 'text-gray-300 hover:text-white'
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium cursor-pointer ${
+                  gradeFilter === 'honor' ? 'bg-[#b08826] text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                 }`}
               >
                 เกรด 3 - 4 ({statistics.grade3UpCount})
               </button>
               <button
                 onClick={() => setGradeFilter('problem')}
-                className={`px-2.5 py-1 rounded-lg transition-colors font-medium ${
-                  gradeFilter === 'problem' ? 'bg-rose-600 text-white font-bold' : 'text-gray-300 hover:text-white'
+                className={`px-2.5 py-1 rounded-lg transition-colors font-medium cursor-pointer ${
+                  gradeFilter === 'problem' ? 'bg-rose-600 text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                 }`}
               >
                 ต้องติดตาม ({statistics.failedCount})
@@ -732,28 +753,27 @@ export const PP5CourseGradeReport: React.FC = () => {
             </div>
           </div>
 
-          {/* Action Buttons */}
-          <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+          <div className="flex items-center gap-2 w-full md:w-auto justify-end flex-wrap">
             <button
               onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3 py-2 bg-gray-800 hover:bg-gray-700 text-white rounded-xl text-xs font-semibold border border-gray-600 shadow transition-all active:scale-95"
+              className="flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-stone-100 text-[#14201b] rounded-xl text-xs font-semibold border border-[#ddd6c5] shadow-xs transition-all active:scale-95 cursor-pointer"
             >
-              <Printer className="w-4 h-4 text-gray-300" />
+              <Printer className="w-4 h-4 text-[#5c6860]" />
               <span>พิมพ์ (A4)</span>
             </button>
 
             <button
               onClick={handleExportExcel}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-emerald-800 to-emerald-700 hover:from-emerald-700 hover:to-emerald-600 text-white rounded-xl text-xs font-bold border border-emerald-500/50 shadow transition-all active:scale-95"
+              className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-[#065f46] to-[#047857] hover:brightness-105 text-white rounded-xl text-xs font-bold shadow-sm transition-all active:scale-95 cursor-pointer"
             >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-300" />
+              <FileSpreadsheet className="w-4 h-4 text-emerald-200" />
               <span>ส่งออก Excel</span>
             </button>
 
             <button
               onClick={handleExportPdf}
               disabled={isExportingPdf}
-              className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-[#d4af37] via-[#e5c158] to-[#b38f24] hover:brightness-110 text-gray-950 font-black rounded-xl text-xs shadow-lg transition-all active:scale-95 disabled:opacity-50"
+              className="flex items-center gap-1.5 px-4 py-2 luxury-btn-gold rounded-xl text-xs cursor-pointer disabled:opacity-50"
             >
               <Download className="w-4 h-4" />
               <span>{isExportingPdf ? 'กำลังสร้าง PDF...' : 'ดาวน์โหลด PDF (ปพ.5)'}</span>
@@ -762,28 +782,28 @@ export const PP5CourseGradeReport: React.FC = () => {
         </div>
 
         {/* Real-time Grade & Quality Summary Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 text-xs">
-          <div className="bg-[#031d13] p-2.5 rounded-xl border border-emerald-500/30 flex items-center justify-between">
-            <span className="text-gray-300">คะแนนเต็มรวม:</span>
-            <span className="font-bold text-[#f3d375]">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-2 text-xs tabular-nums">
+          <div className="bg-[#faf9f5] p-2.5 rounded-xl border border-[#e6e0d0] flex items-center justify-between">
+            <span className="text-[#5c6860]">คะแนนเต็มรวม:</span>
+            <span className="font-bold text-[#8f6d18]">
               {totalAssignmentMax} + {midtermMax} + {affectiveMax} + {finalMax} = {grandTotalMax}
             </span>
           </div>
-          <div className="bg-[#031d13] p-2.5 rounded-xl border border-emerald-500/30 flex items-center justify-between">
-            <span className="text-gray-300">คะแนนเฉลี่ยห้อง:</span>
-            <span className="font-bold text-emerald-300">{statistics.averageScore} / 100</span>
+          <div className="bg-[#faf9f5] p-2.5 rounded-xl border border-[#e6e0d0] flex items-center justify-between">
+            <span className="text-[#5c6860]">คะแนนเฉลี่ยห้อง:</span>
+            <span className="font-bold text-emerald-700">{statistics.averageScore} / 100</span>
           </div>
-          <div className="bg-[#031d13] p-2.5 rounded-xl border border-emerald-500/30 flex items-center justify-between">
-            <span className="text-gray-300">ผ่านเกณฑ์ประเมิน:</span>
-            <span className="font-bold text-white">{statistics.passPct}% ({statistics.passedCount}/{statistics.totalCount})</span>
+          <div className="bg-[#faf9f5] p-2.5 rounded-xl border border-[#e6e0d0] flex items-center justify-between">
+            <span className="text-[#5c6860]">ผ่านเกณฑ์ประเมิน:</span>
+            <span className="font-bold text-[#0f291e]">{statistics.passPct}% ({statistics.passedCount}/{statistics.totalCount})</span>
           </div>
-          <div className="bg-[#031d13] p-2.5 rounded-xl border border-emerald-500/30 flex items-center justify-between">
-            <span className="text-gray-300">เกรด 3 ขึ้นไป:</span>
-            <span className="font-bold text-amber-300">{statistics.grade3UpPct}% ({statistics.grade3UpCount} คน)</span>
+          <div className="bg-[#faf9f5] p-2.5 rounded-xl border border-[#e6e0d0] flex items-center justify-between">
+            <span className="text-[#5c6860]">เกรด 3 ขึ้นไป:</span>
+            <span className="font-bold text-[#9a7418]">{statistics.grade3UpPct}% ({statistics.grade3UpCount} คน)</span>
           </div>
-          <div className="bg-[#031d13] p-2.5 rounded-xl border border-emerald-500/30 flex items-center justify-between col-span-2 sm:col-span-1">
-            <span className="text-gray-300">ต้องติดตาม (0/มส):</span>
-            <span className="font-bold text-rose-400">{statistics.failedCount} คน</span>
+          <div className="bg-[#faf9f5] p-2.5 rounded-xl border border-[#e6e0d0] flex items-center justify-between col-span-2 sm:col-span-1">
+            <span className="text-[#5c6860]">ต้องติดตาม (0/มส):</span>
+            <span className="font-bold text-rose-600">{statistics.failedCount} คน</span>
           </div>
         </div>
       </div>
@@ -942,16 +962,16 @@ export const PP5CourseGradeReport: React.FC = () => {
                   รวมเก็บ<br/>({totalAssignmentMax})
                 </th>
 
-                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-teal-850 font-bold text-teal-200">
+                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-teal-800 font-bold text-teal-100">
                   คะแนน
                 </th>
-                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-teal-900 font-bold text-teal-200">
+                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-teal-900 font-bold text-teal-100">
                   คะแนน
                 </th>
-                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-emerald-850 font-bold text-amber-200">
+                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-emerald-800 font-bold text-amber-200">
                   รวม
                 </th>
-                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-sky-900 font-bold text-sky-200">
+                <th className="border border-emerald-800 px-1 py-1.5 text-center bg-sky-900 font-bold text-sky-100">
                   คะแนน
                 </th>
 
@@ -1034,13 +1054,14 @@ export const PP5CourseGradeReport: React.FC = () => {
                       {/* สอบกลางภาค */}
                       <td className="border border-gray-300 px-1 py-1.5 font-mono text-gray-900 bg-teal-50/30">
                         {isQuickEditing ? (
-                          <input
-                            type="number"
+                          <ScoreInput
                             value={quickScores.midterm}
-                            onChange={(e) => setQuickScores(prev => ({ ...prev, midterm: e.target.value }))}
-                            className="w-12 text-center text-xs border border-teal-500 rounded p-0.5 bg-white font-bold"
-                            max={midtermMax}
                             min={0}
+                            max={midtermMax}
+                            blankWhenZero={true}
+                            placeholder="-"
+                            onChange={(val) => setQuickScores(prev => ({ ...prev, midterm: val }))}
+                            className="w-12 text-center text-xs border border-teal-500 rounded p-0.5 bg-white font-bold text-gray-900 outline-none"
                           />
                         ) : (
                           <span>{r.midtermScore}</span>
@@ -1050,13 +1071,14 @@ export const PP5CourseGradeReport: React.FC = () => {
                       {/* จิตพิสัย */}
                       <td className="border border-gray-300 px-1 py-1.5 font-mono text-gray-900 bg-teal-50/30">
                         {isQuickEditing ? (
-                          <input
-                            type="number"
+                          <ScoreInput
                             value={quickScores.affective}
-                            onChange={(e) => setQuickScores(prev => ({ ...prev, affective: e.target.value }))}
-                            className="w-12 text-center text-xs border border-teal-500 rounded p-0.5 bg-white font-bold"
-                            max={affectiveMax}
                             min={0}
+                            max={affectiveMax}
+                            blankWhenZero={true}
+                            placeholder="-"
+                            onChange={(val) => setQuickScores(prev => ({ ...prev, affective: val }))}
+                            className="w-12 text-center text-xs border border-teal-500 rounded p-0.5 bg-white font-bold text-gray-900 outline-none"
                           />
                         ) : (
                           <span>{r.affectiveScore}</span>
@@ -1071,13 +1093,14 @@ export const PP5CourseGradeReport: React.FC = () => {
                       {/* สอบปลายภาค */}
                       <td className="border border-gray-300 px-1 py-1.5 font-mono text-gray-900 bg-sky-50/30">
                         {isQuickEditing ? (
-                          <input
-                            type="number"
+                          <ScoreInput
                             value={quickScores.final}
-                            onChange={(e) => setQuickScores(prev => ({ ...prev, final: e.target.value }))}
-                            className="w-12 text-center text-xs border border-sky-500 rounded p-0.5 bg-white font-bold"
-                            max={finalMax}
                             min={0}
+                            max={finalMax}
+                            blankWhenZero={true}
+                            placeholder="-"
+                            onChange={(val) => setQuickScores(prev => ({ ...prev, final: val }))}
+                            className="w-12 text-center text-xs border border-sky-500 rounded p-0.5 bg-white font-bold text-gray-900 outline-none"
                           />
                         ) : (
                           <span>{r.finalScore}</span>
@@ -1168,16 +1191,22 @@ export const PP5CourseGradeReport: React.FC = () => {
                 </td>
 
                 {/* Assignment averages */}
-                {classAssignments.map(a => {
-                  const avg = studentRows.length > 0
-                    ? Math.round((studentRows.reduce((acc, r) => acc + (r.assignmentScores[a.id] || 0), 0) / studentRows.length) * 10) / 10
-                    : 0;
-                  return (
-                    <td key={a.id} className="border border-emerald-900 px-1 py-2 text-center text-[10px] text-amber-200">
-                      {avg}
-                    </td>
-                  );
-                })}
+                {classAssignments.length > 0 ? (
+                  classAssignments.map(a => {
+                    const avg = studentRows.length > 0
+                      ? Math.round((studentRows.reduce((acc, r) => acc + (r.assignmentScores[a.id] || 0), 0) / studentRows.length) * 10) / 10
+                      : 0;
+                    return (
+                      <td key={a.id} className="border border-emerald-900 px-1 py-2 text-center text-[10px] text-amber-200">
+                        {avg}
+                      </td>
+                    );
+                  })
+                ) : (
+                  <td className="border border-emerald-900 px-1 py-2 text-center text-[10px] text-gray-300">
+                    -
+                  </td>
+                )}
 
                 {/* Classwork avg */}
                 <td className="border border-emerald-900 px-1 py-2 text-center text-amber-300 font-black">
@@ -1390,17 +1419,17 @@ export const PP5CourseGradeReport: React.FC = () => {
 
       {/* CONFIGURATION MODAL */}
       {showConfigModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-[#03150e] border border-[#d4af37]/40 text-white rounded-3xl p-6 max-w-2xl w-full shadow-2xl space-y-5 my-8">
-            <div className="flex items-center justify-between pb-3 border-b border-[#d4af37]/30">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-[#dec98b] text-[#14201b] rounded-3xl p-6 max-w-2xl w-full shadow-2xl space-y-5 my-8">
+            <div className="flex items-center justify-between pb-3 border-b border-[#ece6d8]">
               <div className="flex items-center gap-2">
-                <Sliders className="w-5 h-5 text-[#f3d375]" />
-                <h3 className="text-lg font-black text-white">ตั้งค่าแบบบันทึกผลการเรียนรายวิชา (ปพ.๕)</h3>
+                <Sliders className="w-5 h-5 text-[#9a7418]" />
+                <h3 className="text-lg font-black text-[#0f291e]">ตั้งค่าแบบบันทึกผลการเรียนรายวิชา (ปพ.๕)</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowConfigModal(false)}
-                className="p-1 rounded-full text-gray-400 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="p-1.5 rounded-full text-[#5c6860] hover:text-[#14201b] hover:bg-stone-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1409,188 +1438,200 @@ export const PP5CourseGradeReport: React.FC = () => {
             {/* Course Information Form */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">รหัสวิชา:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">รหัสวิชา:</label>
                 <input
                   type="text"
                   value={courseInfo.courseCode}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, courseCode: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white font-mono focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] font-mono focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">ชื่อรายวิชา:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">ชื่อรายวิชา:</label>
                 <input
                   type="text"
                   value={courseInfo.courseName}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, courseName: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">กลุ่มสาระการเรียนรู้:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">กลุ่มสาระการเรียนรู้:</label>
                 <input
                   type="text"
                   value={courseInfo.subjectGroup}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, subjectGroup: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">จำนวนหน่วยกิต / เวลาเรียน:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">จำนวนหน่วยกิต / เวลาเรียน:</label>
                 <input
                   type="text"
                   value={courseInfo.credits}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, credits: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">ภาคเรียนที่:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">ภาคเรียนที่:</label>
                 <select
                   value={courseInfo.term}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, term: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 >
-                  <option value="1">ภาคเรียนที่ 1</option>
-                  <option value="2">ภาคเรียนที่ 2</option>
+                  <option value="1" className="bg-white text-[#14201b]">ภาคเรียนที่ 1</option>
+                  <option value="2" className="bg-white text-[#14201b]">ภาคเรียนที่ 2</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">ปีการศึกษา:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">ปีการศึกษา:</label>
                 <input
                   type="text"
                   value={courseInfo.academicYear}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, academicYear: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">ชื่อครูผู้สอน:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">ชื่อครูผู้สอน:</label>
                 <input
                   type="text"
                   value={courseInfo.teacherName}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, teacherName: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">หัวหน้ากลุ่มสาระการเรียนรู้:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">หัวหน้ากลุ่มสาระการเรียนรู้:</label>
                 <input
                   type="text"
                   value={courseInfo.headOfDepartment}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, headOfDepartment: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">หัวหน้างานวัดผล / วิชาการ:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">หัวหน้างานวัดผล / วิชาการ:</label>
                 <input
                   type="text"
                   value={courseInfo.headOfAcademic}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, headOfAcademic: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-gray-300 mb-1 font-semibold">ผู้อำนวยการสถานศึกษา:</label>
+                <label className="block text-[#374151] mb-1 font-semibold">ผู้อำนวยการสถานศึกษา:</label>
                 <input
                   type="text"
                   value={courseInfo.directorName}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, directorName: e.target.value }))}
-                  className="w-full bg-[#02130c] border border-gray-700 rounded-xl px-3 py-2 text-white focus:border-[#d4af37]"
+                  className="w-full bg-white border border-[#ddd6c5] rounded-xl px-3 py-2 text-[#14201b] focus:border-[#b08826] outline-none"
                 />
               </div>
             </div>
 
             {/* Score Weights Configuration */}
-            <div className="pt-3 border-t border-[#d4af37]/25 space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-[#f3d375] uppercase">
+            <div className="pt-3 border-t border-[#efeae0] space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h4 className="text-xs font-bold text-[#8f6d18] uppercase">
                   กำหนดคะแนนเต็ม (เชื่อมตรงกับระบบงาน & สรุปส่งงาน)
                 </h4>
-                <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full tabular-nums ${
                   grandTotalMax === 100
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
                 }`}>
                   คะแนนเต็มรวม = {totalAssignmentMax} + {midtermMax} + {affectiveMax} + {finalMax} = {grandTotalMax}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="bg-[#02130c] p-2 rounded-xl border border-gray-700">
-                  <label className="block text-gray-400 mb-1 text-[11px]">คะแนนงานในระบบ (เต็ม):</label>
-                  <div className="text-center font-black text-emerald-300 text-sm py-1">
+                <div className="bg-[#faf9f5] p-2 rounded-xl border border-[#e5dfd0]">
+                  <label className="block text-[#5c6860] mb-1 text-[11px]">คะแนนงานในระบบ (เต็ม):</label>
+                  <div className="text-center font-black text-emerald-700 text-sm py-1 tabular-nums">
                     {totalAssignmentMax} คะแนน
                   </div>
-                  <span className="text-[10px] text-gray-500 block text-center">({classAssignments.length} ชิ้นงาน)</span>
+                  <span className="text-[10px] text-[#7a857e] block text-center">({classAssignments.length} ชิ้นงาน)</span>
                 </div>
                 <div>
-                  <label className="block text-gray-300 mb-1 text-[11px]">สอบกลางภาค (เต็ม):</label>
-                  <input
-                    type="number"
+                  <label className="block text-[#374151] mb-1 text-[11px] font-semibold">สอบกลางภาค (เต็ม):</label>
+                  <ScoreInput
                     value={midtermMax}
-                    onChange={(e) => setMidtermMax(Number(e.target.value) || 0)}
-                    className="w-full bg-[#02130c] border border-gray-700 rounded-xl p-2 text-center text-white font-bold"
+                    min={0}
+                    max={100}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="20"
+                    onChange={(val) => setMidtermMax(val)}
+                    className="w-full bg-white border border-[#ddd6c5] focus:border-[#b08826] rounded-xl p-2 text-center text-[#0f291e] font-bold outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-gray-300 mb-1 text-[11px]">จิตพิสัย/คุณลักษณะ (เต็ม):</label>
-                  <input
-                    type="number"
+                  <label className="block text-[#374151] mb-1 text-[11px] font-semibold">จิตพิสัย/คุณลักษณะ (เต็ม):</label>
+                  <ScoreInput
                     value={affectiveMax}
-                    onChange={(e) => setAffectiveMax(Number(e.target.value) || 0)}
-                    className="w-full bg-[#02130c] border border-gray-700 rounded-xl p-2 text-center text-white font-bold"
+                    min={0}
+                    max={100}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="10"
+                    onChange={(val) => setAffectiveMax(val)}
+                    className="w-full bg-white border border-[#ddd6c5] focus:border-[#b08826] rounded-xl p-2 text-center text-[#0f291e] font-bold outline-none"
                   />
                 </div>
                 <div>
-                  <label className="block text-gray-300 mb-1 text-[11px]">สอบปลายภาค (เต็ม):</label>
-                  <input
-                    type="number"
+                  <label className="block text-[#374151] mb-1 text-[11px] font-semibold">สอบปลายภาค (เต็ม):</label>
+                  <ScoreInput
                     value={finalMax}
-                    onChange={(e) => setFinalMax(Number(e.target.value) || 0)}
-                    className="w-full bg-[#02130c] border border-gray-700 rounded-xl p-2 text-center text-white font-bold"
+                    min={0}
+                    max={100}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="30"
+                    onChange={(val) => setFinalMax(val)}
+                    className="w-full bg-white border border-[#ddd6c5] focus:border-[#b08826] rounded-xl p-2 text-center text-[#0f291e] font-bold outline-none"
                   />
                 </div>
               </div>
 
               {/* Attendance Enforcement Toggle */}
-              <div className="pt-2 flex items-center justify-between bg-[#02130c] p-3 rounded-xl border border-gray-700">
+              <div className="pt-2 flex items-center justify-between bg-[#faf9f5] p-3 rounded-xl border border-[#e5dfd0]">
                 <div>
-                  <span className="text-xs font-bold text-white block">ตรวจสอบเกณฑ์เวลาเรียน 80% (สพฐ.)</span>
-                  <span className="text-[11px] text-gray-400">หากนักเรียนมีเวลาเรียนไม่ถึง 80% จะตัดสินเป็น "มส." (ไม่มีสิทธิ์สอบ)</span>
+                  <span className="text-xs font-bold text-[#0f291e] block">ตรวจสอบเกณฑ์เวลาเรียน 80% (สพฐ.)</span>
+                  <span className="text-[11px] text-[#5c6860]">หากนักเรียนมีเวลาเรียนไม่ถึง 80% จะตัดสินเป็น "มส." (ไม่มีสิทธิ์สอบ)</span>
                 </div>
                 <input
                   type="checkbox"
                   checked={courseInfo.enforceAttendanceRule}
                   onChange={(e) => setCourseInfo(prev => ({ ...prev, enforceAttendanceRule: e.target.checked }))}
-                  className="w-5 h-5 accent-[#d4af37] rounded cursor-pointer"
+                  className="w-5 h-5 accent-[#065f46] rounded cursor-pointer"
                 />
               </div>
             </div>
 
             {/* Modal Actions */}
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#d4af37]/30">
+            <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#efeae0]">
               <button
                 type="button"
                 onClick={() => setShowConfigModal(false)}
-                className="px-4 py-2 bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-xl text-xs font-semibold cursor-pointer"
+                className="px-4 py-2 bg-[#f6f4ee] hover:bg-[#ece7db] text-[#4b5563] border border-[#e2dccb] rounded-xl text-xs font-semibold cursor-pointer"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
                 onClick={() => handleSaveConfig(courseInfo, midtermMax, finalMax, affectiveMax)}
-                className="px-5 py-2 bg-gradient-to-r from-[#d4af37] to-[#10b981] hover:brightness-110 text-gray-950 font-black rounded-xl text-xs shadow-lg transition-all cursor-pointer"
+                className="px-5 py-2 luxury-btn-emerald rounded-xl text-xs cursor-pointer"
               >
                 บันทึกการตั้งค่า ปพ.5
               </button>

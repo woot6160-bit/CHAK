@@ -17,6 +17,8 @@ export interface Student {
   classId: string;
   isLocked?: boolean; // ล็อกสถานะ
   lockedStatus?: string; // สถานะที่ล็อกไว้
+  representativeBadges?: string[]; // สัญลักษณ์ตัวแทน/มาสคอตโรงเรียน เช่น athlete, singer, artist
+  representativeNote?: string; // รายละเอียดเพิ่มเติม เช่น นักวิ่ง 100 ม., นักร้องวงสตริง
   avatar?: string;
   notes?: string;
   createdAt?: number;
@@ -37,11 +39,21 @@ export interface School {
   code?: string;
 }
 
+export interface Subject {
+  id: string;
+  code?: string; // เช่น ศ31101
+  name: string;  // เช่น ศิลปะพื้นฐาน, วาดเส้น, ออกแบบ
+  color?: string;
+  createdAt?: number;
+}
+
 export interface AttendanceRecord {
   id: string;
   date: string; // YYYY-MM-DD
   schoolId: string;
   classId: string;
+  subjectId?: string;
+  subjectName?: string;
   studentId: string;
   status: string; // 'มา' | 'ขาด' | 'ลา' | 'สาย' | 'ซ้อม' | 'ฝาก' | 'หลบ' | 'on_hand' or custom
   checkInTime: string; // HH:mm:ss
@@ -53,6 +65,8 @@ export interface ArtAssignment {
   id: string;
   schoolId: string;
   classId: string;
+  subjectId?: string;
+  subjectName?: string;
   title: string;
   description?: string;
   maxScore: number;
@@ -87,6 +101,8 @@ export interface ExamRecord {
   studentId: string;
   classId: string;
   schoolId: string;
+  subjectId?: string;
+  subjectName?: string;
   midtermScore?: number; // คะแนนสอบกลางภาค
   finalScore?: number;   // คะแนนสอบปลายภาค
   affectiveScore?: number; // จิตพิสัย / คุณลักษณะ
@@ -100,9 +116,17 @@ export interface ExamConfig {
   affectiveMax: number;
 }
 
+export interface ExamConfigRecord extends ExamConfig {
+  id: string;
+  classId: string;
+  subjectId?: string;
+  updatedAt?: number;
+}
+
 export interface AppState {
   schools: School[];
   classRooms: ClassRoom[];
+  subjects: Subject[];
   students: Student[];
   statuses: AttendanceStatusConfig[];
   attendanceRecords: AttendanceRecord[];

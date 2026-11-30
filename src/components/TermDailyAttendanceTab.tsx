@@ -1,17 +1,19 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { useApp } from '../context/AppContext';
+import {
+  useApp,
+  getLocalDateString,
+  isRecordForSubject,
+  getSubjectStorageSuffix,
+  DEFAULT_SUBJECT_ID
+} from '../context/AppContext';
 import { Student } from '../types';
 import { exportElementToPdf } from '../utils/pdfExport';
 import {
   formatThaiSlashDate,
   formatThaiFullDate,
-  getThaiDayOfWeek,
   getThaiDateComponents,
   getAcademicYearDateRange,
-  getAcademicYearFromDate,
-  getTermFromDate,
-  THAI_FULL_MONTHS,
-  THAI_SHORT_MONTHS
+  getAcademicYearFromDate
 } from '../utils/dateUtils';
 import {
   Calendar,
@@ -19,36 +21,24 @@ import {
   Download,
   Printer,
   Search,
-  Filter,
   Users,
   CheckCircle2,
-  AlertTriangle,
   Award,
-  Clock,
-  Layers,
   Sparkles,
-  ChevronRight,
   Eye,
   ArrowUpDown,
   BookOpen,
   CalendarDays,
-  Copy,
-  Check,
-  RotateCw,
   Plus,
   Trash2,
   Edit2,
-  FileSpreadsheet,
   FileText,
   Settings2,
-  GraduationCap,
-  Sliders,
-  CheckSquare,
-  FileCheck,
   X
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { StudentAttendanceDetailModal } from './StudentAttendanceDetailModal';
+import { ScoreInput } from './ScoreInput';
 
 export const TermDailyAttendanceTab: React.FC = () => {
   const {
@@ -59,17 +49,24 @@ export const TermDailyAttendanceTab: React.FC = () => {
     examRecords,
     selectedSchoolId,
     selectedClassId,
+    selectedSubjectId,
     setSelectedSchoolId,
     setSelectedClassId,
     schools,
     classRooms,
+    subjects,
     statuses,
     addNotification
   } = useApp();
 
+  const currentSubject = useMemo(() => {
+    return subjects.find(s => s.id === selectedSubjectId) || subjects[0];
+  }, [subjects, selectedSubjectId]);
+  const activeSubjectId = currentSubject?.id || selectedSubjectId;
+
   // Academic Year selection (e.g., 2569, 2568, 2567)
   const currentBeYear = useMemo(() => {
-    return getAcademicYearFromDate(new Date().toISOString().split('T')[0]);
+    return getAcademicYearFromDate(getLocalDateString());
   }, []);
 
   // Persistent list of academic years with localStorage
@@ -85,7 +82,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
     } catch (e) {
       console.warn('Error reading academic years:', e);
     }
-    const be = getAcademicYearFromDate(new Date().toISOString().split('T')[0]);
+    const be = getAcademicYearFromDate(getLocalDateString());
     return [be + 2, be + 1, be, be - 1, be - 2];
   });
 
@@ -168,7 +165,6 @@ export const TermDailyAttendanceTab: React.FC = () => {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStudentForDetail, setSelectedStudentForDetail] = useState<Student | null>(null);
-  const [copiedStudentId, setCopiedStudentId] = useState<string | null>(null);
   const [teacherName, setTeacherName] = useState('ครูผู้สอนวิชาศิลปะ');
   const [academicHeadName, setAcademicHeadName] = useState('หัวหน้าฝ่ายวิชาการ / หัวหน้ากลุ่มสาระฯ');
   const [principalName, setPrincipalName] = useState('ผู้อำนวยการโรงเรียน');
@@ -183,30 +179,48 @@ export const TermDailyAttendanceTab: React.FC = () => {
   const [showPp5SummaryBox, setShowPp5SummaryBox] = useState<boolean>(true);
   const [showEditPp5Modal, setShowEditPp5Modal] = useState<boolean>(false);
 
-  // Curriculum & Course info for official ปพ.5 form
-  const [courseInfo, setCourseInfo] = useState(() => {
+  // Curriculum & Course info for official ปพ.5 form (scoped per class & subject)
+  const [courseInfo, setCourseInfo] = useState({
+    learningArea: 'กลุ่มสาระการเรียนรู้ศิลปะ',
+    courseCode: currentSubject?.code || 'ศ21101',
+    courseName: currentSubject?.name || 'ศิลปะ (ทัศนศิลป์ 1)',
+    totalHours: 40,
+    credit: '1.0 หน่วยกิต',
+    minAttendancePct: 80
+  });
+
+  useEffect(() => {
+    const cfgKey = getSubjectStorageSuffix(selectedClassId || 'default', activeSubjectId);
     try {
-      const saved = localStorage.getItem('artroll_pp5_course_info');
-      if (saved) {
-        return JSON.parse(saved);
+      const savedScoped = localStorage.getItem(`artroll_pp5_course_info_${cfgKey}`);
+      const savedLegacy =
+        activeSubjectId === DEFAULT_SUBJECT_ID ? localStorage.getItem('artroll_pp5_course_info') : null;
+      const raw = savedScoped || savedLegacy;
+      if (raw) {
+        setCourseInfo(JSON.parse(raw));
+      } else {
+        setCourseInfo({
+          learningArea: 'กลุ่มสาระการเรียนรู้ศิลปะ',
+          courseCode: currentSubject?.code || 'ศ21101',
+          courseName: currentSubject?.name || 'ศิลปะ (ทัศนศิลป์ 1)',
+          totalHours: 40,
+          credit: '1.0 หน่วยกิต',
+          minAttendancePct: 80
+        });
       }
     } catch (e) {
       console.warn('Error reading course info:', e);
     }
-    return {
-      learningArea: 'กลุ่มสาระการเรียนรู้ศิลปะ',
-      courseCode: 'ศ21101',
-      courseName: 'ศิลปะ (ทัศนศิลป์ 1)',
-      totalHours: 40,
-      credit: '1.0 หน่วยกิต',
-      minAttendancePct: 80
-    };
-  });
+  }, [selectedClassId, activeSubjectId, currentSubject?.code, currentSubject?.name]);
 
   const saveCourseInfo = (info: typeof courseInfo) => {
     setCourseInfo(info);
     try {
-      localStorage.setItem('artroll_pp5_course_info', JSON.stringify(info));
+      const cfgKey = getSubjectStorageSuffix(selectedClassId || 'default', activeSubjectId);
+      localStorage.setItem(`artroll_pp5_course_info_${cfgKey}`, JSON.stringify(info));
+      if (activeSubjectId === DEFAULT_SUBJECT_ID) {
+        localStorage.setItem('artroll_pp5_course_info', JSON.stringify(info));
+      }
     } catch (e) {
       console.warn('Error saving course info:', e);
     }
@@ -237,14 +251,15 @@ export const TermDailyAttendanceTab: React.FC = () => {
       .sort((a, b) => (parseInt(a.studentNumber) || 0) - (parseInt(b.studentNumber) || 0));
   }, [students, selectedClassId]);
 
-  // Attendance records in effective range
+  // Attendance records in effective range (scoped by class & subject)
   const rangeRecords = useMemo(() => {
     return attendanceRecords.filter(r =>
       r.classId === selectedClassId &&
+      isRecordForSubject(r.subjectId, activeSubjectId, subjects) &&
       r.date >= effectiveRange.startDate &&
       r.date <= effectiveRange.endDate
     );
-  }, [attendanceRecords, selectedClassId, effectiveRange]);
+  }, [attendanceRecords, selectedClassId, activeSubjectId, subjects, effectiveRange]);
 
   // Distinct dates in range sorted chronologically
   const datesInRange = useMemo(() => {
@@ -267,9 +282,11 @@ export const TermDailyAttendanceTab: React.FC = () => {
   const term1Range = useMemo(() => getAcademicYearDateRange(selectedAcademicYear, '1'), [selectedAcademicYear]);
   const term2Range = useMemo(() => getAcademicYearDateRange(selectedAcademicYear, '2'), [selectedAcademicYear]);
 
-  // Aggregated data per student with attendance & official ปพ.5 grades
+  // Aggregated data per student with attendance & official ปพ.5 grades (scoped by subject)
   const studentData = useMemo(() => {
-    const classAssignments = assignments.filter(a => a.classId === selectedClassId);
+    const classAssignments = assignments.filter(
+      a => a.classId === selectedClassId && isRecordForSubject(a.subjectId, activeSubjectId, subjects)
+    );
     const totalMaxAssignmentScore = classAssignments.reduce((acc, a) => acc + (a.maxScore || 10), 0);
 
     return classStudents.map(student => {
@@ -318,8 +335,10 @@ export const TermDailyAttendanceTab: React.FC = () => {
         if (g) earnedAssignmentScore += (g.score || 0);
       });
 
-      // Exam record for this student
-      const exam = examRecords.find(e => e.studentId === student.id && e.classId === selectedClassId);
+      // Exam record for this student & subject
+      const exam = examRecords.find(
+        e => e.studentId === student.id && e.classId === selectedClassId && isRecordForSubject(e.subjectId, activeSubjectId, subjects)
+      );
       const midtermScore = exam?.midtermScore || 0;
       const finalScore = exam?.finalScore || 0;
       const affectiveScore = exam?.affectiveScore || 0;
@@ -346,25 +365,40 @@ export const TermDailyAttendanceTab: React.FC = () => {
 
       const finalEvaluation = !isAttendancePassed ? 'มส.' : (total100Score >= 50 ? 'ผ่าน' : 'มผ.');
 
-      // Stats specifically for Term 1
+      // Stats specifically for Term 1 (scoped by subject)
       const t1Records = attendanceRecords.filter(
-        r => r.classId === selectedClassId && r.studentId === student.id && r.date >= term1Range.startDate && r.date <= term1Range.endDate
+        r =>
+          r.classId === selectedClassId &&
+          isRecordForSubject(r.subjectId, activeSubjectId, subjects) &&
+          r.studentId === student.id &&
+          r.date >= term1Range.startDate &&
+          r.date <= term1Range.endDate
       );
       const t1Present = t1Records.filter(r => r.status === 'มา' || r.status === 'ซ้อม' || r.status === 'On Hand').length;
       const t1Total = t1Records.length;
       const t1Pct = t1Total > 0 ? Math.round((t1Present / t1Total) * 100) : 0;
 
-      // Stats specifically for Term 2
+      // Stats specifically for Term 2 (scoped by subject)
       const t2Records = attendanceRecords.filter(
-        r => r.classId === selectedClassId && r.studentId === student.id && r.date >= term2Range.startDate && r.date <= term2Range.endDate
+        r =>
+          r.classId === selectedClassId &&
+          isRecordForSubject(r.subjectId, activeSubjectId, subjects) &&
+          r.studentId === student.id &&
+          r.date >= term2Range.startDate &&
+          r.date <= term2Range.endDate
       );
       const t2Present = t2Records.filter(r => r.status === 'มา' || r.status === 'ซ้อม' || r.status === 'On Hand').length;
       const t2Total = t2Records.length;
       const t2Pct = t2Total > 0 ? Math.round((t2Present / t2Total) * 100) : 0;
 
-      // Full Academic Year stats (1 ปีการศึกษา)
+      // Full Academic Year stats (1 ปีการศึกษา, scoped by subject)
       const yearRecords = attendanceRecords.filter(
-        r => r.classId === selectedClassId && r.studentId === student.id && r.date >= term1Range.startDate && r.date <= term2Range.endDate
+        r =>
+          r.classId === selectedClassId &&
+          isRecordForSubject(r.subjectId, activeSubjectId, subjects) &&
+          r.studentId === student.id &&
+          r.date >= term1Range.startDate &&
+          r.date <= term2Range.endDate
       );
       const yearPresent = yearRecords.filter(r => r.status === 'มา' || r.status === 'ซ้อม' || r.status === 'On Hand').length;
       const yearTotal = yearRecords.length;
@@ -389,6 +423,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
         classworkScore,
         midtermScore,
         finalScore,
+        affectiveScore,
+        examTotalScore,
         total100Score,
         grade,
         finalEvaluation,
@@ -404,7 +440,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
         yearPct
       };
     });
-  }, [classStudents, rangeRecords, statuses, attendanceRecords, selectedClassId, term1Range, term2Range, assignments, grades, examRecords, courseInfo]);
+  }, [classStudents, rangeRecords, statuses, attendanceRecords, selectedClassId, activeSubjectId, subjects, term1Range, term2Range, assignments, grades, examRecords, courseInfo]);
 
   // Filtered by Search Term
   const filteredStudents = useMemo(() => {
@@ -476,28 +512,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
     };
   }, [classStudents, datesInRange, rangeRecords, studentData]);
 
-  // Copy student's attended dates to clipboard
-  const handleCopyAttendedDates = (studentId: string, dates: string[]) => {
-    if (dates.length === 0) return;
-    const text = dates.join(', ');
-    navigator.clipboard.writeText(text);
-    setCopiedStudentId(studentId);
-    setTimeout(() => setCopiedStudentId(null), 2500);
-  };
-
   // Export to Excel with vertical-compatible structure and Term / Year summary
   const handleExportExcel = () => {
-    const termLabel =
-      termFilter === '1'
-        ? `ภาคเรียนที่ 1 ปีการศึกษา ${selectedAcademicYear}`
-        : termFilter === '2'
-        ? `ภาคเรียนที่ 2 ปีการศึกษา ${selectedAcademicYear}`
-        : termFilter === 'all'
-        ? `รวม 1 ปีการศึกษา ${selectedAcademicYear} (เทอม 1 + เทอม 2)`
-        : termFilter === 'compare'
-        ? `เปรียบเทียบเทอม 1-2 และรวมทั้งปีการศึกษา ${selectedAcademicYear}`
-        : `ช่วงวันที่ ${formatThaiSlashDate(effectiveRange.startDate)} ถึง ${formatThaiSlashDate(effectiveRange.endDate)}`;
-
     const exportRows = studentData.map(d => {
       const row: Record<string, any> = {
         'เลขที่': d.student.studentNumber,
@@ -513,7 +529,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
         'อัตราเข้าเรียน (%)': `${d.attendancePct}%`,
         'เกณฑ์ 80%': d.attendancePct >= (courseInfo.minAttendancePct || 80) ? 'ผ่าน' : 'ไม่ผ่าน (มส.)',
         'คะแนนเก็บ (เต็ม 60)': d.classworkScore,
-        'คะแนนสอบ (เต็ม 40)': d.midtermScore + d.finalScore,
+        'คะแนนสอบ/จิตพิสัย (เต็ม 40)': d.examTotalScore,
         'รวม 100 คะแนน': d.total100Score,
         'ระดับผลการเรียน (เกรด)': d.grade,
         'ผลการตัดสิน ปพ.5': d.finalEvaluation,
@@ -600,23 +616,23 @@ export const TermDailyAttendanceTab: React.FC = () => {
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* SECTION 1: TOP MAIN HEADER & SELECTION PANEL */}
-      <div className="no-print starry-canvas-card rounded-3xl p-4 sm:p-6 border border-[#d4af37]/25 shadow-2xl space-y-4">
+      <div className="no-print starry-canvas-card rounded-3xl p-4 sm:p-6 space-y-4">
         {/* Title and Badge */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#d4af37]/20">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-4 border-b border-[#e8e2d2]">
           <div className="flex items-center gap-3">
-            <div className="p-3 rounded-2xl bg-gradient-to-br from-[#021810] to-[#0a3826] border border-[#d4af37]/45 text-[#d4af37] shadow-[0_0_15px_rgba(212,175,55,0.25)]">
-              <CalendarDays className="w-6 h-6 text-[#f3d375]" />
+            <div className="p-3 rounded-2xl bg-[#faf5e6] border border-[#dec98b] text-[#9a7418]">
+              <CalendarDays className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-lg sm:text-xl font-black text-white tracking-wide">
+                <h2 className="text-lg sm:text-xl font-extrabold text-[#0f291e] tracking-tight">
                   สมุดบันทึกเวลาเรียนรายวัน & รวมเทอม / 1 ปีการศึกษา
                 </h2>
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#d4af37]/20 border border-[#d4af37]/40 text-[#f3d375] flex items-center gap-1">
+                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#faf5e6] border border-[#dec98b] text-[#8f6d18] flex items-center gap-1">
                   <Sparkles className="w-3 h-3" /> สถิติ ปพ.5 สมบูรณ์
                 </span>
               </div>
-              <p className="text-xs text-gray-300 mt-1">
+              <p className="text-xs text-[#5c6860] mt-1">
                 ระบุวันที่เข้าเรียนรูปแบบทับ (15/ก.ย./69) หัวตารางแนวตั้งประหยัดพื้นที่ สรุปรวมรายเทอม 1, เทอม 2, 1 ปีการศึกษา และดูรวมเป็นห้องได้ครบถ้วน
               </p>
             </div>
@@ -624,9 +640,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
 
           {/* School & Class Selectors */}
           <div className="flex items-center flex-wrap gap-2">
-            {/* School Selector */}
-            <div className="flex items-center gap-1.5 bg-[#031810] border border-[#d4af37]/40 rounded-xl px-3 py-2 shadow-inner">
-              <SchoolIcon className="w-4 h-4 text-[#d4af37] shrink-0" />
+            <div className="flex items-center gap-1.5 bg-[#faf9f5] border border-[#dec98b] rounded-xl px-3 py-2">
+              <SchoolIcon className="w-4 h-4 text-[#9a7418] shrink-0" />
               <select
                 value={selectedSchoolId}
                 onChange={(e) => {
@@ -637,26 +652,25 @@ export const TermDailyAttendanceTab: React.FC = () => {
                     setSelectedClassId(matchingClasses[0].id);
                   }
                 }}
-                className="bg-transparent text-[#f3d375] font-bold text-xs outline-none cursor-pointer max-w-[150px] sm:max-w-[200px] truncate"
+                className="bg-transparent text-[#0f291e] font-bold text-xs outline-none cursor-pointer max-w-[150px] sm:max-w-[200px] truncate"
               >
                 {schools.map(s => (
-                  <option key={s.id} value={s.id} className="bg-[#031810] text-white">
+                  <option key={s.id} value={s.id} className="bg-white text-[#0f291e]">
                     {s.name}
                   </option>
                 ))}
               </select>
             </div>
 
-            {/* Class Selector */}
-            <div className="flex items-center gap-1.5 bg-[#031810] border border-[#d4af37]/40 rounded-xl px-3 py-2 shadow-inner">
-              <span className="text-xs text-[#d4af37] font-semibold">ห้อง:</span>
+            <div className="flex items-center gap-1.5 bg-[#faf9f5] border border-[#dec98b] rounded-xl px-3 py-2">
+              <span className="text-xs text-[#8f6d18] font-semibold">ห้อง:</span>
               <select
                 value={selectedClassId}
                 onChange={(e) => setSelectedClassId(e.target.value)}
-                className="bg-transparent text-[#f3d375] font-bold text-xs outline-none cursor-pointer max-w-[130px] sm:max-w-[170px] truncate"
+                className="bg-transparent text-[#0f291e] font-bold text-xs outline-none cursor-pointer max-w-[130px] sm:max-w-[170px] truncate"
               >
                 {currentSchoolClasses.map(c => (
-                  <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                  <option key={c.id} value={c.id} className="bg-white text-[#0f291e]">
                     {c.name}
                   </option>
                 ))}
@@ -666,25 +680,24 @@ export const TermDailyAttendanceTab: React.FC = () => {
         </div>
 
         {/* SECTION 2: MAJOR CONTROLS - ACADEMIC YEAR & TERM TOGGLE */}
-        <div className="bg-[#02140d] border border-[#d4af37]/25 rounded-2xl p-3 sm:p-4 space-y-3">
+        <div className="bg-[#faf9f5] border border-[#e6e0d0] rounded-2xl p-3 sm:p-4 space-y-3">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             {/* Academic Year Selector with Add / Edit / Direct Input */}
             <div className="flex items-center flex-wrap gap-2">
-              <span className="text-xs font-bold text-[#d4af37] flex items-center gap-1 shrink-0">
+              <span className="text-xs font-bold text-[#8f6d18] flex items-center gap-1 shrink-0">
                 <Calendar className="w-3.5 h-3.5" /> ปีการศึกษา:
               </span>
-              
-              {/* Year Pills from Dynamic State */}
+
               <div className="flex items-center flex-wrap gap-1">
                 {academicYears.slice(0, 5).map(yr => (
                   <button
                     key={yr}
                     type="button"
                     onClick={() => setSelectedAcademicYear(yr)}
-                    className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer tabular-nums ${
                       selectedAcademicYear === yr
-                        ? 'bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02130c] shadow-md font-black scale-105'
-                        : 'bg-[#032014] text-gray-300 hover:text-white border border-[#d4af37]/25'
+                        ? 'luxury-btn-gold'
+                        : 'bg-white text-[#4a574f] hover:text-[#0f291e] border border-[#dfd7c2]'
                     }`}
                   >
                     {yr}
@@ -692,14 +705,14 @@ export const TermDailyAttendanceTab: React.FC = () => {
                 ))}
               </div>
 
-              {/* Direct Year Input */}
-              <div className="flex items-center gap-1 bg-[#02140d] border border-[#d4af37]/35 rounded-xl px-2 py-0.5 shadow-inner">
-                <span className="text-[10.5px] text-gray-400">พ.ศ.</span>
+              <div className="flex items-center gap-1 bg-white border border-[#dfd7c2] rounded-xl px-2 py-0.5">
+                <span className="text-[10.5px] text-[#6b7770] font-semibold">พ.ศ.</span>
                 <input
-                  type="number"
+                  type="text"
+                  inputMode="numeric"
                   placeholder="พิมพ์ปี..."
                   value={directYearInput}
-                  onChange={(e) => setDirectYearInput(e.target.value)}
+                  onChange={(e) => setDirectYearInput(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && directYearInput) {
                       const yr = parseInt(directYearInput, 10);
@@ -709,7 +722,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                       }
                     }
                   }}
-                  className="w-16 bg-transparent text-xs font-bold text-[#f3d375] outline-none text-center"
+                  className="w-16 bg-transparent text-xs font-bold text-[#0f291e] outline-none text-center tabular-nums"
                 />
                 <button
                   type="button"
@@ -724,18 +737,17 @@ export const TermDailyAttendanceTab: React.FC = () => {
                       }
                     }
                   }}
-                  className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#d4af37] text-[#02130c] hover:brightness-110 cursor-pointer shadow active:scale-95"
+                  className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-[#064e3b] text-white hover:bg-[#047857] cursor-pointer active:scale-95"
                   title="พิมพ์และเลือกใช้ปีการศึกษานี้"
                 >
                   เลือก
                 </button>
               </div>
 
-              {/* Manage / Add / Delete Years Button */}
               <button
                 type="button"
                 onClick={() => setShowYearManageModal(true)}
-                className="px-2.5 py-1 bg-[#032417] hover:bg-[#053824] text-[#d4af37] hover:text-[#f3d375] border border-[#d4af37]/30 text-xs font-bold rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95 shadow-sm"
+                className="px-2.5 py-1 bg-white hover:bg-[#faf5e6] text-[#8f6d18] border border-[#dec98b] text-xs font-bold rounded-xl transition-all flex items-center gap-1 cursor-pointer active:scale-95"
                 title="จัดการปีการศึกษา: เพิ่ม พิมพ์ ลบ และแก้ไข"
               >
                 <Settings2 className="w-3.5 h-3.5" />
@@ -748,24 +760,24 @@ export const TermDailyAttendanceTab: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExportExcel}
-                className="px-3 py-1.5 bg-[#04281a] hover:bg-[#073d28] text-white border border-emerald-500/40 text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="px-3 py-1.5 bg-white hover:bg-[#f2ede0] text-[#0f291e] border border-[#dfd7c2] text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="ดาวน์โหลดไฟล์ Excel พร้อมคอลัมน์วันที่เข้าเรียนและสรุปรายวัน"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-400" /> ส่งออก Excel
+                <Download className="w-3.5 h-3.5 text-[#059669]" /> ส่งออก Excel
               </button>
               <button
                 type="button"
                 onClick={handleExportPdf}
                 disabled={isExportingPdf}
-                className="px-3 py-1.5 bg-[#04281a] hover:bg-[#073d28] text-[#f3d375] border border-[#d4af37]/40 text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
+                className="px-3 py-1.5 bg-[#faf5e6] hover:bg-[#f2e7c8] text-[#8f6d18] border border-[#dec98b] text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95 disabled:opacity-50"
                 title="สร้างและดาวน์โหลดไฟล์เอกสาร PDF (.pdf) โดยตรง"
               >
-                <FileText className="w-3.5 h-3.5 text-[#f3d375]" /> {isExportingPdf ? 'กำลังสร้าง PDF...' : 'ส่งออก PDF'}
+                <FileText className="w-3.5 h-3.5 text-[#9a7418]" /> {isExportingPdf ? 'กำลังสร้าง PDF...' : 'ส่งออก PDF'}
               </button>
               <button
                 type="button"
                 onClick={handlePrint}
-                className="px-3 py-1.5 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02130c] text-xs font-black rounded-xl shadow-md transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="luxury-btn-gold px-3 py-1.5 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="พิมพ์รายงาน A4 บันทึกเวลาเรียนทางการ"
               >
                 <Printer className="w-3.5 h-3.5" /> พิมพ์ A4
@@ -774,16 +786,16 @@ export const TermDailyAttendanceTab: React.FC = () => {
           </div>
 
           {/* Big Term Navigation Buttons */}
-          <div className="flex items-center flex-wrap gap-2 pt-1 border-t border-white/5">
-            <span className="text-xs font-bold text-gray-300 mr-1">เลือกช่วงเวลาสรุป:</span>
+          <div className="flex items-center flex-wrap gap-2 pt-2 border-t border-[#e8e2d2]">
+            <span className="text-xs font-bold text-[#5c6860] mr-1">เลือกช่วงเวลาสรุป:</span>
 
             <button
               type="button"
               onClick={() => setTermFilter('1')}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 termFilter === '1'
-                  ? 'bg-gradient-to-r from-[#10b981] to-[#047857] text-white shadow-lg font-black border border-emerald-400'
-                  : 'bg-[#031d13] text-gray-300 hover:text-white border border-[#d4af37]/20'
+                  ? 'bg-[#064e3b] text-white shadow-sm'
+                  : 'bg-white text-[#3f4d45] hover:text-[#0f291e] border border-[#dfd7c2]'
               }`}
             >
               <span>🌱 ภาคเรียนที่ 1</span>
@@ -795,8 +807,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
               onClick={() => setTermFilter('2')}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 termFilter === '2'
-                  ? 'bg-gradient-to-r from-[#10b981] to-[#047857] text-white shadow-lg font-black border border-emerald-400'
-                  : 'bg-[#031d13] text-gray-300 hover:text-white border border-[#d4af37]/20'
+                  ? 'bg-[#064e3b] text-white shadow-sm'
+                  : 'bg-white text-[#3f4d45] hover:text-[#0f291e] border border-[#dfd7c2]'
               }`}
             >
               <span>🍁 ภาคเรียนที่ 2</span>
@@ -808,8 +820,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
               onClick={() => setTermFilter('all')}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 termFilter === 'all'
-                  ? 'bg-gradient-to-r from-[#d4af37] via-[#e5c158] to-[#c5a059] text-[#02130c] shadow-lg font-black border border-amber-300'
-                  : 'bg-[#031d13] text-gray-300 hover:text-white border border-[#d4af37]/20'
+                  ? 'luxury-btn-gold'
+                  : 'bg-white text-[#3f4d45] hover:text-[#0f291e] border border-[#dfd7c2]'
               }`}
             >
               <Award className="w-3.5 h-3.5" />
@@ -821,8 +833,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
               onClick={() => setTermFilter('compare')}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
                 termFilter === 'compare'
-                  ? 'bg-gradient-to-r from-[#3b82f6] to-[#1d4ed8] text-white shadow-lg font-black border border-blue-400'
-                  : 'bg-[#031d13] text-gray-300 hover:text-white border border-[#d4af37]/20'
+                  ? 'bg-slate-800 text-white shadow-sm'
+                  : 'bg-white text-[#3f4d45] hover:text-[#0f291e] border border-[#dfd7c2]'
               }`}
             >
               <ArrowUpDown className="w-3.5 h-3.5" />
@@ -834,118 +846,110 @@ export const TermDailyAttendanceTab: React.FC = () => {
               onClick={() => setTermFilter('custom')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                 termFilter === 'custom'
-                  ? 'bg-white text-gray-900 font-bold shadow'
-                  : 'text-gray-400 hover:text-gray-200'
+                  ? 'bg-[#0f291e] text-white shadow-xs'
+                  : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
               }`}
             >
               กำหนดวันที่เอง
             </button>
           </div>
 
-          {/* Custom Date Range if active */}
           {termFilter === 'custom' && (
-            <div className="flex items-center gap-3 pt-2 border-t border-white/10 flex-wrap">
+            <div className="flex items-center gap-3 pt-2 border-t border-[#e8e2d2] flex-wrap">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-[#d4af37]">ตั้งแต่วันที่:</span>
+                <span className="text-xs font-bold text-[#8f6d18]">ตั้งแต่วันที่:</span>
                 <input
                   type="date"
                   value={customStartDate}
                   onChange={(e) => setCustomStartDate(e.target.value)}
-                  className="bg-[#031d13] border border-[#d4af37]/30 rounded-lg px-2.5 py-1 text-xs text-white outline-none"
+                  className="frosted-input rounded-lg px-2.5 py-1 text-xs outline-none"
                 />
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-xs text-[#d4af37]">ถึงวันที่:</span>
+                <span className="text-xs font-bold text-[#8f6d18]">ถึงวันที่:</span>
                 <input
                   type="date"
                   value={customEndDate}
                   onChange={(e) => setCustomEndDate(e.target.value)}
-                  className="bg-[#031d13] border border-[#d4af37]/30 rounded-lg px-2.5 py-1 text-xs text-white outline-none"
+                  className="frosted-input rounded-lg px-2.5 py-1 text-xs outline-none"
                 />
               </div>
             </div>
           )}
         </div>
 
-        {/* SECTION 3: CLASSROOM OVERVIEW STATS CARDS (ดูรวมเป็นห้องได้) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-          {/* Card 1: Students */}
-          <div className="p-3 rounded-2xl bg-[#021a11] border border-[#d4af37]/25 shadow flex flex-col justify-between">
-            <span className="text-[11px] font-bold text-gray-300 flex items-center gap-1">
-              <Users className="w-3.5 h-3.5 text-[#d4af37]" /> นักเรียนทั้งห้อง
+        {/* SECTION 3: CLASSROOM OVERVIEW STATS CARDS */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 tabular-nums">
+          <div className="p-3 rounded-2xl bg-[#faf9f5] border border-[#e6e0d0] flex flex-col justify-between">
+            <span className="text-[11px] font-bold text-[#5c6860] flex items-center gap-1">
+              <Users className="w-3.5 h-3.5 text-[#9a7418]" /> นักเรียนทั้งห้อง
             </span>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-black text-white">{classroomSummary.totalStudents}</span>
-              <span className="text-[10px] text-[#f3d375]">คน</span>
+              <span className="text-xl font-black text-[#0f291e]">{classroomSummary.totalStudents}</span>
+              <span className="text-[10px] font-semibold text-[#8f6d18]">คน</span>
             </div>
           </div>
 
-          {/* Card 2: Teaching Days */}
-          <div className="p-3 rounded-2xl bg-[#021a11] border border-[#d4af37]/25 shadow flex flex-col justify-between">
-            <span className="text-[11px] font-bold text-gray-300 flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5 text-emerald-400" /> วันที่จัดการเรียนรู้
+          <div className="p-3 rounded-2xl bg-[#faf9f5] border border-[#e6e0d0] flex flex-col justify-between">
+            <span className="text-[11px] font-bold text-[#5c6860] flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-[#059669]" /> วันที่จัดการเรียนรู้
             </span>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-black text-emerald-400">{classroomSummary.totalDates}</span>
-              <span className="text-[10px] text-emerald-300">วัน/คาบ</span>
+              <span className="text-xl font-black text-[#047857]">{classroomSummary.totalDates}</span>
+              <span className="text-[10px] font-semibold text-[#065f46]">วัน/คาบ</span>
             </div>
           </div>
 
-          {/* Card 3: Overall Attendance % */}
-          <div className="p-3 rounded-2xl bg-[#021a11] border border-[#d4af37]/25 shadow flex flex-col justify-between">
-            <span className="text-[11px] font-bold text-gray-300 flex items-center gap-1">
-              <Award className="w-3.5 h-3.5 text-[#f3d375]" /> อัตราเข้าเรียนทั้งห้อง
+          <div className="p-3 rounded-2xl bg-[#faf9f5] border border-[#e6e0d0] flex flex-col justify-between">
+            <span className="text-[11px] font-bold text-[#5c6860] flex items-center gap-1">
+              <Award className="w-3.5 h-3.5 text-[#9a7418]" /> อัตราเข้าเรียนทั้งห้อง
             </span>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className={`text-xl font-black ${classroomSummary.overallPct >= 80 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              <span className={`text-xl font-black ${classroomSummary.overallPct >= 80 ? 'text-[#047857]' : 'text-rose-600'}`}>
                 {classroomSummary.overallPct}%
               </span>
-              <span className="text-[10px] text-gray-400">เกณฑ์ 80%</span>
+              <span className="text-[10px] text-[#6b7770]">เกณฑ์ 80%</span>
             </div>
           </div>
 
-          {/* Card 4: Passed Students */}
-          <div className="p-3 rounded-2xl bg-[#021a11] border border-[#d4af37]/25 shadow flex flex-col justify-between">
-            <span className="text-[11px] font-bold text-gray-300 flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> เวลาเรียนผ่านเกณฑ์
+          <div className="p-3 rounded-2xl bg-[#faf9f5] border border-[#e6e0d0] flex flex-col justify-between">
+            <span className="text-[11px] font-bold text-[#5c6860] flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 text-[#059669]" /> เวลาเรียนผ่านเกณฑ์
             </span>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-black text-emerald-300">{classroomSummary.passedCriteriaCount}</span>
-              <span className="text-[10px] text-gray-400">/{classroomSummary.totalStudents} คน</span>
+              <span className="text-xl font-black text-[#047857]">{classroomSummary.passedCriteriaCount}</span>
+              <span className="text-[10px] text-[#6b7770]">/{classroomSummary.totalStudents} คน</span>
             </div>
           </div>
 
-          {/* Card 5: Total Present instances */}
-          <div className="p-3 rounded-2xl bg-[#021a11] border border-[#d4af37]/25 shadow flex flex-col justify-between">
-            <span className="text-[11px] font-bold text-gray-300">รวมมาเรียนทั้งห้อง</span>
+          <div className="p-3 rounded-2xl bg-[#faf9f5] border border-[#e6e0d0] flex flex-col justify-between">
+            <span className="text-[11px] font-bold text-[#5c6860]">รวมมาเรียนทั้งห้อง</span>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-black text-emerald-400">{classroomSummary.totalPresent}</span>
-              <span className="text-[10px] text-gray-400">ครั้ง</span>
+              <span className="text-xl font-black text-[#047857]">{classroomSummary.totalPresent}</span>
+              <span className="text-[10px] text-[#6b7770]">ครั้ง</span>
             </div>
           </div>
 
-          {/* Card 6: Total Absent instances */}
-          <div className="p-3 rounded-2xl bg-[#021a11] border border-[#d4af37]/25 shadow flex flex-col justify-between">
-            <span className="text-[11px] font-bold text-gray-300">ขาด / หลบ ทั้งห้อง</span>
+          <div className="p-3 rounded-2xl bg-[#faf9f5] border border-[#e6e0d0] flex flex-col justify-between">
+            <span className="text-[11px] font-bold text-[#5c6860]">ขาด / หลบ ทั้งห้อง</span>
             <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-xl font-black text-rose-400">{classroomSummary.totalAbsent}</span>
-              <span className="text-[10px] text-gray-400">ครั้ง</span>
+              <span className="text-xl font-black text-rose-600">{classroomSummary.totalAbsent}</span>
+              <span className="text-[10px] text-[#6b7770]">ครั้ง</span>
             </div>
           </div>
         </div>
 
-        {/* SECTION 4: TABLE CONTROLS BAR (Search & Toggles) */}
+        {/* SECTION 4: TABLE CONTROLS BAR */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-          {/* Toggles & View Mode */}
           <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center bg-[#02140d] p-1 rounded-xl border border-[#d4af37]/30">
+            <div className="flex items-center bg-[#faf9f5] p-1 rounded-xl border border-[#e6e0d0] flex-wrap gap-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode('pp5')}
                 className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                   viewMode === 'pp5'
-                    ? 'bg-gradient-to-r from-[#d4af37] to-[#f3d375] text-gray-950 font-black shadow'
-                    : 'text-gray-300 hover:text-white'
+                    ? 'bg-[#064e3b] text-white shadow-xs'
+                    : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
                 }`}
                 title="แบบ ปพ.5 ทางการ พร้อมจัดกลุ่มเดือนและสรุปผล"
               >
@@ -956,8 +960,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
                 onClick={() => setViewMode('only-dates')}
                 className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                   viewMode === 'only-dates'
-                    ? 'bg-[#d4af37] text-gray-950 shadow'
-                    : 'text-gray-300 hover:text-white'
+                    ? 'bg-[#064e3b] text-white shadow-xs'
+                    : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
                 }`}
                 title="แสดงเฉพาะวันที่เข้าเรียน"
               >
@@ -971,8 +975,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
                 }}
                 className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                   viewMode === 'absent-dates'
-                    ? 'bg-gradient-to-r from-rose-600 to-rose-700 text-white font-black shadow'
-                    : 'text-gray-300 hover:text-white'
+                    ? 'bg-rose-600 text-white shadow-xs'
+                    : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
                 }`}
                 title="แสดงเฉพาะวันที่ไม่มาเรียน (ขาด / ลา / สาย / ป่วย)"
               >
@@ -983,8 +987,8 @@ export const TermDailyAttendanceTab: React.FC = () => {
                 onClick={() => setViewMode('full')}
                 className={`px-3 py-1 text-xs font-bold rounded-lg transition-all cursor-pointer ${
                   viewMode === 'full'
-                    ? 'bg-[#d4af37] text-gray-950 shadow'
-                    : 'text-gray-300 hover:text-white'
+                    ? 'bg-[#064e3b] text-white shadow-xs'
+                    : 'text-[#5c6860] hover:text-[#0f291e] hover:bg-white'
                 }`}
                 title="แสดงครบทุกช่องพร้อมสรุปแนวตั้ง"
               >
@@ -993,43 +997,43 @@ export const TermDailyAttendanceTab: React.FC = () => {
             </div>
 
             {viewMode === 'pp5' && (
-              <label className="flex items-center gap-1.5 text-xs text-amber-300 cursor-pointer select-none bg-[#032014] px-2 py-1 rounded-lg border border-amber-500/30">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#8f6d18] cursor-pointer select-none bg-[#faf5e6] px-2.5 py-1 rounded-lg border border-[#dec98b]">
                 <input
                   type="checkbox"
                   checked={showPp5Grades}
                   onChange={(e) => setShowPp5Grades(e.target.checked)}
-                  className="rounded accent-[#d4af37]"
+                  className="rounded accent-[#b08826]"
                 />
                 <span>🎓 ช่องคะแนน/เกรด</span>
               </label>
             )}
 
-            <label className="flex items-center gap-1.5 text-xs text-rose-300 cursor-pointer select-none bg-[#032014] px-2 py-1 rounded-lg border border-rose-500/30 ml-1">
+            <label className="flex items-center gap-1.5 text-xs font-semibold text-rose-700 cursor-pointer select-none bg-rose-50 px-2.5 py-1 rounded-lg border border-rose-200 ml-1">
               <input
                 type="checkbox"
                 checked={showAbsentDatesColumn}
                 onChange={(e) => setShowAbsentDatesColumn(e.target.checked)}
-                className="rounded accent-rose-500"
+                className="rounded accent-rose-600"
               />
               <span>🚫 ช่องเฉพาะวันที่ไม่มาเรียน</span>
             </label>
 
-            <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none ml-1">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-[#4a574f] cursor-pointer select-none ml-1">
               <input
                 type="checkbox"
                 checked={showStudentCode}
                 onChange={(e) => setShowStudentCode(e.target.checked)}
-                className="rounded accent-[#d4af37]"
+                className="rounded accent-[#065f46]"
               />
               <span>รหัสประจำตัว</span>
             </label>
 
-            <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none ml-1">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-[#4a574f] cursor-pointer select-none ml-1">
               <input
                 type="checkbox"
                 checked={compactColumnWidth}
                 onChange={(e) => setCompactColumnWidth(e.target.checked)}
-                className="rounded accent-[#d4af37]"
+                className="rounded accent-[#065f46]"
               />
               <span>กะทัดรัด (34px)</span>
             </label>
@@ -1037,30 +1041,29 @@ export const TermDailyAttendanceTab: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowEditPp5Modal(true)}
-              className="px-2.5 py-1 bg-[#04281a] hover:bg-[#073d28] text-[#f3d375] border border-[#d4af37]/30 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95 shadow-sm ml-1"
+              className="px-2.5 py-1 bg-[#faf5e6] hover:bg-[#f2e7c8] text-[#8f6d18] border border-[#dec98b] text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95 ml-1"
               title="ตั้งค่าข้อมูลหลักสูตรและชื่อผู้ลงนาม ปพ.5"
             >
-              <Edit2 className="w-3 h-3 text-[#d4af37]" />
+              <Edit2 className="w-3 h-3 text-[#9a7418]" />
               <span>ปรับข้อมูล ปพ.5</span>
             </button>
           </div>
 
-          {/* Search bar */}
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#d4af37] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#9a7418] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="ค้นหาชื่อ หรือเลขที่..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full sm:w-64 bg-[#02140d] border border-[#d4af37]/30 focus:border-[#d4af37] rounded-xl pl-8 pr-3 py-1.5 text-xs text-[#fcfbf7] outline-none"
+              className="w-full sm:w-64 frosted-input rounded-xl pl-8 pr-3 py-1.5 text-xs outline-none"
             />
           </div>
         </div>
       </div>
 
       {/* SECTION 5: MAIN A4 OFFICIAL TABLE (Both Screen & Printable) */}
-      <div ref={printTableRef} className="bg-white text-gray-900 rounded-3xl p-3 sm:p-6 shadow-2xl border border-gray-200 print-a4-page">
+      <div ref={printTableRef} className="bg-white text-gray-900 rounded-3xl p-3 sm:p-6 shadow-sm border border-[#e6e0d0] print-a4-page">
         {/* Quick Table Toolbar (Hidden in print) */}
         <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-gray-200">
           <div className="flex items-center gap-2 flex-wrap">
@@ -1670,7 +1673,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                           {d.classworkScore}
                         </td>
                         <td className="py-2 px-1 border border-gray-300 text-center font-bold text-amber-900 text-xs" style={{ border: '1px solid #d1d5db', color: '#78350f' }}>
-                          {d.midtermScore + d.finalScore}
+                          {d.examTotalScore}
                         </td>
                         <td className="py-2 px-1 border border-gray-300 text-center font-black text-gray-900 text-xs" style={{ border: '1px solid #d1d5db' }}>
                           {d.total100Score}
@@ -2041,18 +2044,18 @@ export const TermDailyAttendanceTab: React.FC = () => {
 
       {/* Edit ปพ.5 Details Modal */}
       {showEditPp5Modal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#021810] border border-[#d4af37]/40 rounded-3xl w-full max-w-lg shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden text-gray-100 flex flex-col max-h-[90vh]">
-            <div className="p-4 sm:p-5 border-b border-[#d4af37]/20 flex items-center justify-between bg-gradient-to-r from-[#032417] to-[#021810]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white border border-[#dec98b] rounded-3xl w-full max-w-lg shadow-[0_24px_70px_rgba(15,41,30,0.22)] overflow-hidden text-[#14201b] flex flex-col max-h-[90vh]">
+            <div className="p-4 sm:p-5 border-b border-[#e8e2d2] flex items-center justify-between bg-[#faf9f5]">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-[#d4af37]/20 text-[#f3d375] border border-[#d4af37]/40">
+                <div className="p-2 rounded-xl bg-[#faf5e6] text-[#9a7418] border border-[#dec98b]">
                   <Edit2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base sm:text-lg font-black text-white">
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#0f291e]">
                     ตั้งค่าข้อมูลแบบ ปพ.5
                   </h3>
-                  <p className="text-xs text-gray-300">
+                  <p className="text-xs text-[#5c6860]">
                     ปรับแต่งรหัสวิชา ชื่อวิชา ชั่วโมงตามหลักสูตร และชื่อผู้ลงนาม
                   </p>
                 </div>
@@ -2060,7 +2063,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setShowEditPp5Modal(false)}
-                className="p-1.5 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                className="p-1.5 rounded-xl hover:bg-[#efeadd] text-[#5c6860] hover:text-[#0f291e] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2069,22 +2072,22 @@ export const TermDailyAttendanceTab: React.FC = () => {
             <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-[#d4af37] block mb-1">รหัสวิชา</label>
+                  <label className="text-xs font-bold text-[#8f6d18] block mb-1">รหัสวิชา</label>
                   <input
                     type="text"
                     value={courseInfo.courseCode}
                     onChange={(e) => setCourseInfo({ ...courseInfo, courseCode: e.target.value })}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
                     placeholder="เช่น ศ21101"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-[#d4af37] block mb-1">ชื่อรายวิชา</label>
+                  <label className="text-xs font-bold text-[#8f6d18] block mb-1">ชื่อรายวิชา</label>
                   <input
                     type="text"
                     value={courseInfo.courseName}
                     onChange={(e) => setCourseInfo({ ...courseInfo, courseName: e.target.value })}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
                     placeholder="เช่น ศิลปะ (ทัศนศิลป์ 1)"
                   />
                 </div>
@@ -2092,21 +2095,21 @@ export const TermDailyAttendanceTab: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-[#d4af37] block mb-1">กลุ่มสาระการเรียนรู้</label>
+                  <label className="text-xs font-bold text-[#8f6d18] block mb-1">กลุ่มสาระการเรียนรู้</label>
                   <input
                     type="text"
                     value={courseInfo.learningArea}
                     onChange={(e) => setCourseInfo({ ...courseInfo, learningArea: e.target.value })}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-[#d4af37] block mb-1">หน่วยกิต</label>
+                  <label className="text-xs font-bold text-[#8f6d18] block mb-1">หน่วยกิต</label>
                   <input
                     type="text"
                     value={courseInfo.credit}
                     onChange={(e) => setCourseInfo({ ...courseInfo, credit: e.target.value })}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
                     placeholder="เช่น 1.0 หน่วยกิต"
                   />
                 </div>
@@ -2114,58 +2117,73 @@ export const TermDailyAttendanceTab: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-xs font-bold text-[#d4af37] block mb-1">ชั่วโมงเรียนตามหลักสูตร</label>
-                  <input
-                    type="number"
+                  <label className="text-xs font-bold text-[#8f6d18] block mb-1">ชั่วโมงเรียนตามหลักสูตร</label>
+                  <ScoreInput
                     value={courseInfo.totalHours}
-                    onChange={(e) => setCourseInfo({ ...courseInfo, totalHours: Number(e.target.value) || 40 })}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    min={1}
+                    max={400}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="40"
+                    onChange={(val) => setCourseInfo({ ...courseInfo, totalHours: val === undefined ? 40 : val })}
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-bold text-[#d4af37] block mb-1">เกณฑ์เวลาเรียนขั้นต่ำ (%)</label>
-                  <input
-                    type="number"
+                  <label className="text-xs font-bold text-[#8f6d18] block mb-1">เกณฑ์เวลาเรียนขั้นต่ำ (%)</label>
+                  <ScoreInput
                     value={courseInfo.minAttendancePct}
-                    onChange={(e) => setCourseInfo({ ...courseInfo, minAttendancePct: Number(e.target.value) || 80 })}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    min={1}
+                    max={100}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="80"
+                    onChange={(val) => setCourseInfo({ ...courseInfo, minAttendancePct: val === undefined ? 80 : val })}
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none tabular-nums"
                   />
                 </div>
               </div>
 
-              <div className="border-t border-white/10 pt-3 space-y-3">
-                <span className="text-xs font-bold text-gray-300 block">ชื่อผู้ลงนาม 3 ฝ่าย:</span>
+              <div className="border-t border-[#e8e2d2] pt-3 space-y-3">
+                <span className="text-xs font-bold text-[#0f291e] block">ชื่อผู้ลงนาม 3 ฝ่าย:</span>
                 <div>
-                  <label className="text-xs text-[#d4af37] block mb-1">ชื่อครูผู้สอน</label>
+                  <label className="text-xs font-semibold text-[#8f6d18] block mb-1">ชื่อครูผู้สอน</label>
                   <input
                     type="text"
                     value={teacherName}
                     onChange={(e) => setTeacherName(e.target.value)}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-[#d4af37] block mb-1">ชื่อหัวหน้าฝ่ายวิชาการ / หัวหน้ากลุ่มสาระฯ</label>
+                  <label className="text-xs font-semibold text-[#8f6d18] block mb-1">ชื่อหัวหน้าฝ่ายวิชาการ / หัวหน้ากลุ่มสาระฯ</label>
                   <input
                     type="text"
                     value={academicHeadName}
                     onChange={(e) => setAcademicHeadName(e.target.value)}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-[#d4af37] block mb-1">ชื่อผู้อำนวยการสถานศึกษา</label>
+                  <label className="text-xs font-semibold text-[#8f6d18] block mb-1">ชื่อผู้อำนวยการสถานศึกษา</label>
                   <input
                     type="text"
                     value={principalName}
                     onChange={(e) => setPrincipalName(e.target.value)}
-                    className="w-full bg-[#031d13] border border-[#d4af37]/30 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-[#d4af37]"
+                    className="w-full frosted-input rounded-xl px-3 py-2 text-xs outline-none"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="p-4 border-t border-[#d4af37]/20 flex justify-end gap-2 bg-[#021810]">
+            <div className="p-4 border-t border-[#e8e2d2] flex justify-end gap-2 bg-[#faf9f5]">
+              <button
+                type="button"
+                onClick={() => setShowEditPp5Modal(false)}
+                className="px-4 py-2 bg-white hover:bg-[#efeadd] text-[#5c6860] border border-[#dfd7c2] font-semibold text-xs rounded-xl cursor-pointer active:scale-95"
+              >
+                ยกเลิก
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -2173,7 +2191,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                   setShowEditPp5Modal(false);
                   addNotification('บันทึกข้อมูล ปพ.5 สำเร็จ', 'อัปเดตข้อมูลแบบฟอร์ม ปพ.5 เรียบร้อยแล้ว', 'success');
                 }}
-                className="px-4 py-2 bg-gradient-to-r from-[#d4af37] to-[#f3d375] text-[#02130c] font-black text-xs rounded-xl shadow-md cursor-pointer hover:brightness-105 active:scale-95"
+                className="luxury-btn-gold px-4 py-2 font-bold text-xs rounded-xl cursor-pointer active:scale-95"
               >
                 บันทึกการเปลี่ยนแปลง
               </button>
@@ -2188,7 +2206,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
           isOpen={true}
           onClose={() => setSelectedStudentForDetail(null)}
           student={selectedStudentForDetail}
-          records={attendanceRecords}
+          records={rangeRecords}
           statuses={statuses}
           schoolName={currentSchool?.name || ''}
           className={currentClass?.name || ''}
@@ -2197,21 +2215,20 @@ export const TermDailyAttendanceTab: React.FC = () => {
         />
       )}
 
-      {/* Academic Year Management Modal (พิมพ์ เพิ่ม แก้ไข ลบ ปีการศึกษา) */}
+      {/* Academic Year Management Modal */}
       {showYearManageModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
-          <div className="bg-[#021810] border border-[#d4af37]/40 rounded-3xl w-full max-w-lg shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden text-gray-100 flex flex-col max-h-[90vh]">
-            {/* Header */}
-            <div className="p-4 sm:p-5 border-b border-[#d4af37]/20 flex items-center justify-between bg-gradient-to-r from-[#032417] to-[#021810]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-white border border-[#dec98b] rounded-3xl w-full max-w-lg shadow-[0_24px_70px_rgba(15,41,30,0.22)] overflow-hidden text-[#14201b] flex flex-col max-h-[90vh]">
+            <div className="p-4 sm:p-5 border-b border-[#e8e2d2] flex items-center justify-between bg-[#faf9f5]">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-[#d4af37]/20 text-[#f3d375] border border-[#d4af37]/40">
+                <div className="p-2 rounded-xl bg-[#faf5e6] text-[#9a7418] border border-[#dec98b]">
                   <Calendar className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                  <h3 className="text-base sm:text-lg font-extrabold text-[#0f291e] flex items-center gap-2">
                     จัดการปีการศึกษา
                   </h3>
-                  <p className="text-xs text-gray-300">
+                  <p className="text-xs text-[#5c6860]">
                     เพิ่ม พิมพ์ ลบ และแก้ไขปีการศึกษาสำหรับสมุดบันทึกเวลาเรียน
                   </p>
                 </div>
@@ -2222,33 +2239,33 @@ export const TermDailyAttendanceTab: React.FC = () => {
                   setShowYearManageModal(false);
                   setEditingYear(null);
                 }}
-                className="p-1.5 rounded-xl hover:bg-white/10 text-gray-400 hover:text-white transition-colors cursor-pointer"
+                className="p-1.5 rounded-xl hover:bg-[#efeadd] text-[#5c6860] hover:text-[#0f291e] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Content */}
             <div className="p-4 sm:p-6 space-y-5 overflow-y-auto">
               {/* Section 1: Add New Year */}
-              <div className="p-3.5 bg-[#032014] border border-[#d4af37]/30 rounded-2xl space-y-2.5">
-                <span className="text-xs font-bold text-[#f3d375] flex items-center gap-1.5">
+              <div className="p-3.5 bg-[#faf9f5] border border-[#e6e0d0] rounded-2xl space-y-2.5">
+                <span className="text-xs font-bold text-[#8f6d18] flex items-center gap-1.5">
                   <Plus className="w-4 h-4" /> เพิ่มปีการศึกษาใหม่
                 </span>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-400">พ.ศ.</span>
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-[#6b7770]">พ.ศ.</span>
                     <input
-                      type="number"
+                      type="text"
+                      inputMode="numeric"
                       placeholder="เช่น 2571"
                       value={newYearInput}
-                      onChange={(e) => setNewYearInput(e.target.value)}
+                      onChange={(e) => setNewYearInput(e.target.value.replace(/[^\d]/g, '').slice(0, 4))}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && newYearInput) {
                           handleAddAcademicYear(parseInt(newYearInput, 10));
                         }
                       }}
-                      className="w-full bg-[#02120a] border border-[#d4af37]/30 focus:border-[#d4af37] rounded-xl pl-12 pr-3 py-2 text-sm text-white font-bold outline-none"
+                      className="w-full frosted-input rounded-xl pl-12 pr-3 py-2 text-sm font-bold outline-none tabular-nums"
                     />
                   </div>
                   <button
@@ -2260,7 +2277,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                         addNotification('กรุณาระบุปี', 'พิมพ์ปี พ.ศ. เช่น 2571', 'warning');
                       }
                     }}
-                    className="px-4 py-2 bg-gradient-to-r from-[#d4af37] to-[#e5c158] text-[#02130c] text-xs font-black rounded-xl shadow transition-all cursor-pointer hover:brightness-110 active:scale-95 shrink-0 flex items-center gap-1"
+                    className="luxury-btn-gold px-4 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer active:scale-95 shrink-0 flex items-center gap-1"
                   >
                     <Plus className="w-4 h-4" /> เพิ่มปี
                   </button>
@@ -2270,10 +2287,10 @@ export const TermDailyAttendanceTab: React.FC = () => {
               {/* Section 2: Existing Years List */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-gray-300">
+                  <span className="text-xs font-bold text-[#0f291e]">
                     รายการปีการศึกษาทั้งหมด ({academicYears.length} ปี)
                   </span>
-                  <span className="text-[11px] text-[#f3d375]">
+                  <span className="text-[11px] font-semibold text-[#8f6d18]">
                     ปีปัจจุบัน: พ.ศ. {currentBeYear}
                   </span>
                 </div>
@@ -2288,25 +2305,26 @@ export const TermDailyAttendanceTab: React.FC = () => {
                         key={yr}
                         className={`p-3 rounded-2xl border transition-all flex items-center justify-between gap-2 ${
                           isSelected
-                            ? 'bg-[#052b1b] border-[#d4af37]/60 shadow-[0_0_15px_rgba(212,175,55,0.15)]'
-                            : 'bg-[#02140d] border-white/10 hover:border-white/20'
+                            ? 'bg-emerald-50/70 border-emerald-300'
+                            : 'bg-[#faf9f5] border-[#e6e0d0] hover:border-[#c9a227]'
                         }`}
                       >
                         {isEditing ? (
                           <div className="flex items-center gap-2 flex-1">
-                            <span className="text-xs font-bold text-gray-400">พ.ศ.</span>
+                            <span className="text-xs font-bold text-[#6b7770]">พ.ศ.</span>
                             <input
-                              type="number"
+                              type="text"
+                              inputMode="numeric"
                               value={editingYear.value}
                               onChange={(e) =>
-                                setEditingYear({ original: yr, value: e.target.value })
+                                setEditingYear({ original: yr, value: e.target.value.replace(/[^\d]/g, '').slice(0, 4) })
                               }
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
                                   handleSaveEditYear(yr, parseInt(editingYear.value, 10));
                                 }
                               }}
-                              className="w-28 bg-[#021008] border border-[#d4af37] rounded-xl px-2.5 py-1 text-xs text-[#f3d375] font-bold outline-none"
+                              className="w-28 frosted-input rounded-xl px-2.5 py-1 text-xs font-bold outline-none tabular-nums"
                               autoFocus
                             />
                             <button
@@ -2314,14 +2332,14 @@ export const TermDailyAttendanceTab: React.FC = () => {
                               onClick={() =>
                                 handleSaveEditYear(yr, parseInt(editingYear.value, 10))
                               }
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                              className="px-2.5 py-1 bg-[#064e3b] hover:bg-[#047857] text-white rounded-lg text-xs font-bold cursor-pointer"
                             >
                               บันทึก
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingYear(null)}
-                              className="px-2 py-1 bg-gray-700 hover:bg-gray-600 text-gray-200 rounded-lg text-xs cursor-pointer"
+                              className="px-2 py-1 bg-white hover:bg-[#efeadd] text-[#5c6860] border border-[#dfd7c2] rounded-lg text-xs cursor-pointer"
                             >
                               ยกเลิก
                             </button>
@@ -2329,16 +2347,16 @@ export const TermDailyAttendanceTab: React.FC = () => {
                         ) : (
                           <>
                             <div className="flex items-center gap-2.5">
-                              <span className="text-sm font-black text-white">
+                              <span className="text-sm font-extrabold text-[#0f291e] tabular-nums">
                                 ปีการศึกษา {yr}
                               </span>
                               {isSelected && (
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#d4af37] text-[#02130c] shadow-sm">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
                                   กำลังใช้งาน
                                 </span>
                               )}
                               {yr === currentBeYear && !isSelected && (
-                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-white/10 text-gray-300">
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#faf5e6] text-[#8f6d18] border border-[#dec98b]">
                                   ปีปัจจุบัน
                                 </span>
                               )}
@@ -2352,7 +2370,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                                     setSelectedAcademicYear(yr);
                                     addNotification('เลือกปีการศึกษาแล้ว', `เลือกปีการศึกษา ${yr} สำหรับรายงานแล้ว`, 'info');
                                   }}
-                                  className="px-2.5 py-1 bg-[#04281a] hover:bg-[#073d28] text-[#f3d375] border border-[#d4af37]/30 text-xs font-bold rounded-lg cursor-pointer transition-colors"
+                                  className="px-2.5 py-1 bg-white hover:bg-[#faf5e6] text-[#8f6d18] border border-[#dec98b] text-xs font-bold rounded-lg cursor-pointer transition-colors"
                                 >
                                   เลือกใช้
                                 </button>
@@ -2361,7 +2379,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setEditingYear({ original: yr, value: yr.toString() })}
-                                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-gray-300 hover:text-white transition-colors cursor-pointer"
+                                className="p-1.5 rounded-lg bg-white hover:bg-[#faf5e6] text-[#9a7418] border border-[#e6e0d0] transition-colors cursor-pointer"
                                 title="แก้ไขปีการศึกษา"
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
@@ -2370,7 +2388,7 @@ export const TermDailyAttendanceTab: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => handleDeleteAcademicYear(yr)}
-                                className="p-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 hover:text-rose-200 transition-colors cursor-pointer"
+                                className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-[#e6e0d0] transition-colors cursor-pointer"
                                 title="ลบปีการศึกษานี้"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2385,15 +2403,14 @@ export const TermDailyAttendanceTab: React.FC = () => {
               </div>
             </div>
 
-            {/* Footer */}
-            <div className="p-4 border-t border-[#d4af37]/20 flex items-center justify-end bg-[#02140d]">
+            <div className="p-4 border-t border-[#e8e2d2] flex items-center justify-end bg-[#faf9f5]">
               <button
                 type="button"
                 onClick={() => {
                   setShowYearManageModal(false);
                   setEditingYear(null);
                 }}
-                className="px-5 py-2 bg-gradient-to-r from-[#d4af37] to-[#c5a059] text-[#02130c] text-xs font-black rounded-xl shadow hover:brightness-110 cursor-pointer active:scale-95"
+                className="luxury-btn-gold px-5 py-2 text-xs font-bold rounded-xl cursor-pointer active:scale-95"
               >
                 เสร็จสิ้น
               </button>

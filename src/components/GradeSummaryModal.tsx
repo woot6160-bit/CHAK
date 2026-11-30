@@ -1,7 +1,13 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { useApp } from '../context/AppContext';
-import { ArtAssignment, Student, SubmissionGrade, ExamRecord } from '../types';
+import {
+  useApp,
+  getLocalDateString,
+  isRecordForSubject,
+  buildSubjectScopedId,
+  getSubjectStorageSuffix
+} from '../context/AppContext';
+import { Student, SubmissionGrade, ExamRecord } from '../types';
 import {
   FileSpreadsheet,
   Download,
@@ -10,36 +16,22 @@ import {
   Search,
   CheckCircle2,
   AlertCircle,
-  Clock,
-  Sparkles,
   Sliders,
   Award,
-  BookOpen,
-  Filter,
   Eye,
   TrendingUp,
-  Percent,
-  Check,
-  GraduationCap,
   FileText,
   Users,
-  Layers,
-  Share2,
-  Calendar,
-  ExternalLink,
-  ChevronRight,
   UserCheck,
   School as SchoolIcon,
-  Bell,
+  BookOpen,
   Maximize2,
   Minimize2
 } from 'lucide-react';
 import { playSuccessChime, triggerSaveConfetti } from '../utils/soundEffects';
 import * as XLSX from 'xlsx';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas-pro';
 import { exportElementToPdf } from '../utils/pdfExport';
-import { NotificationDrawer } from './NotificationDrawer';
+import { ScoreInput } from './ScoreInput';
 
 interface GradeSummaryModalProps {
   isOpen: boolean;
@@ -52,28 +44,38 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
     assignments,
     grades,
     examRecords,
+    examConfigs,
     selectedSchoolId,
     selectedClassId,
+    selectedSubjectId,
     setSelectedSchoolId,
     setSelectedClassId,
+    setSelectedSubjectId,
     schools,
     classRooms,
+    subjects,
     saveExamRecord,
     batchSaveExamRecords,
-    addNotification,
-    openNotificationModal
+    saveExamConfig,
+    addNotification
   } = useApp();
 
   // Local active class selection inside modal (defaults to selectedClassId)
   const [activeSchoolId, setActiveSchoolId] = useState<string>(selectedSchoolId || (schools[0]?.id ?? ''));
   const [activeClassId, setActiveClassId] = useState<string>(selectedClassId || (classRooms[0]?.id ?? ''));
+
+  const currentSubject = useMemo(() => {
+    return subjects.find(s => s.id === selectedSubjectId) || subjects[0];
+  }, [subjects, selectedSubjectId]);
+  const activeSubjectId = currentSubject?.id || selectedSubjectId;
+  const currentSubjectLabel = currentSubject
+    ? (currentSubject.code ? `${currentSubject.code} ${currentSubject.name}` : currentSubject.name)
+    : '';
   const [viewMode, setViewMode] = useState<'table' | 'student-check'>('table');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'complete' | 'incomplete' | 'passed' | 'failed'>('all');
   const [showConfig, setShowConfig] = useState(false);
-  const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
-  const [selectedStudentForCard, setSelectedStudentForCard] = useState<Student | null>(null);
   const [isMaximized, setIsMaximized] = useState(false);
 
   const printRef = useRef<HTMLDivElement>(null);
@@ -133,14 +135,22 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
 
   useEffect(() => {
     if (activeClassId) {
-      const savedMid = localStorage.getItem(`artroll_exam_cfg_${activeClassId}_midterm`);
-      const savedFin = localStorage.getItem(`artroll_exam_cfg_${activeClassId}_final`);
-      const savedAff = localStorage.getItem(`artroll_exam_cfg_${activeClassId}_affective`);
-      setMidtermMax(savedMid ? Number(savedMid) : 20);
-      setFinalMax(savedFin ? Number(savedFin) : 30);
-      setAffectiveMax(savedAff ? Number(savedAff) : 10);
+      const cfgKey = getSubjectStorageSuffix(activeClassId, activeSubjectId);
+      const firestoreCfg = examConfigs.find(c => c.id === `cfg_${cfgKey}`);
+      if (firestoreCfg) {
+        setMidtermMax(firestoreCfg.midtermMax ?? 20);
+        setFinalMax(firestoreCfg.finalMax ?? 30);
+        setAffectiveMax(firestoreCfg.affectiveMax ?? 10);
+      } else {
+        const savedMid = localStorage.getItem(`artroll_exam_cfg_${cfgKey}_midterm`);
+        const savedFin = localStorage.getItem(`artroll_exam_cfg_${cfgKey}_final`);
+        const savedAff = localStorage.getItem(`artroll_exam_cfg_${cfgKey}_affective`);
+        setMidtermMax(savedMid ? Number(savedMid) : 20);
+        setFinalMax(savedFin ? Number(savedFin) : 30);
+        setAffectiveMax(savedAff ? Number(savedAff) : 10);
+      }
     }
-  }, [activeClassId]);
+  }, [activeClassId, activeSubjectId, examConfigs]);
 
   const [teacherName, setTeacherName] = useState('ครูผู้สอนวิชาศิลปะ');
   const [reportTitle, setReportTitle] = useState('สรุปคะแนนและการส่งงานวิชาศิลปะ');
@@ -148,15 +158,17 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
   // Preview Image state for artwork thumbnails
   const [previewImage, setPreviewImage] = useState<{ url: string; studentName: string; assignmentTitle: string } | null>(null);
 
-  // Save exam max config when changed
+  // Save exam max config to Firestore (real-time for student portal) & localStorage
   const handleSaveConfig = (mid: number, fin: number, aff: number) => {
     setMidtermMax(mid);
     setFinalMax(fin);
     setAffectiveMax(aff);
     if (activeClassId) {
-      localStorage.setItem(`artroll_exam_cfg_${activeClassId}_midterm`, mid.toString());
-      localStorage.setItem(`artroll_exam_cfg_${activeClassId}_final`, fin.toString());
-      localStorage.setItem(`artroll_exam_cfg_${activeClassId}_affective`, aff.toString());
+      void saveExamConfig(activeClassId, activeSubjectId, {
+        midtermMax: mid,
+        finalMax: fin,
+        affectiveMax: aff
+      });
     }
   };
 
@@ -168,11 +180,13 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
       .sort((a, b) => (parseInt(a.studentNumber) || 0) - (parseInt(b.studentNumber) || 0));
   }, [students, activeClassId]);
 
-  // Assignments for current class
+  // Assignments for current class & subject
   const classAssignments = useMemo(() => {
     if (!activeClassId) return [];
-    return assignments.filter(a => a.classId === activeClassId);
-  }, [assignments, activeClassId]);
+    return assignments.filter(
+      a => a.classId === activeClassId && isRecordForSubject(a.subjectId, activeSubjectId, subjects)
+    );
+  }, [assignments, activeClassId, activeSubjectId, subjects]);
 
   // Total Max Assignment Score
   const totalAssignmentMax = useMemo(() => {
@@ -193,16 +207,16 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
     return map;
   }, [grades]);
 
-  // Exam Records Map: key = studentId
+  // Exam Records Map: key = studentId (scoped by class & subject)
   const examMap = useMemo(() => {
     const map = new Map<string, ExamRecord>();
     examRecords
-      .filter(r => r.classId === activeClassId)
+      .filter(r => r.classId === activeClassId && isRecordForSubject(r.subjectId, activeSubjectId, subjects))
       .forEach(r => {
         map.set(r.studentId, r);
       });
     return map;
-  }, [examRecords, activeClassId]);
+  }, [examRecords, activeClassId, activeSubjectId, subjects]);
 
   // Calculate detailed student summary row
   const studentRows = useMemo(() => {
@@ -326,10 +340,12 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
     const records = classStudents.map(st => {
       const existing = examMap.get(st.id);
       return {
-        id: `exam_${activeClassId}_${st.id}`,
+        id: buildSubjectScopedId('exam', activeClassId, st.id, activeSubjectId),
         studentId: st.id,
         classId: activeClassId,
         schoolId: currentClass?.schoolId || selectedSchoolId,
+        subjectId: activeSubjectId,
+        subjectName: currentSubjectLabel,
         midtermScore: existing?.midtermScore ?? 0,
         finalScore: existing?.finalScore ?? 0,
         affectiveScore: score
@@ -347,10 +363,12 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
   ) => {
     const existing = examMap.get(studentId);
     const record: ExamRecord = {
-      id: `exam_${activeClassId}_${studentId}`,
+      id: buildSubjectScopedId('exam', activeClassId, studentId, activeSubjectId),
       studentId,
       classId: activeClassId,
       schoolId: currentClass?.schoolId || selectedSchoolId,
+      subjectId: activeSubjectId,
+      subjectName: currentSubjectLabel,
       midtermScore: existing?.midtermScore ?? 0,
       finalScore: existing?.finalScore ?? 0,
       affectiveScore: existing?.affectiveScore ?? 0,
@@ -405,7 +423,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
     XLSX.utils.book_append_sheet(workbook, worksheet, 'สรุปคะแนนและการส่งงาน');
 
     const classNameClean = (currentClass?.name || 'Class').replace(/[\/\\?%*:|"<>]/g, '_');
-    const fileName = `ArtRoll_ตารางคะแนน_${classNameClean}_${new Date().toISOString().split('T')[0]}.xlsx`;
+    const fileName = `ArtRoll_ตารางคะแนน_${classNameClean}_${getLocalDateString()}.xlsx`;
     XLSX.writeFile(workbook, fileName);
     addNotification('ส่งออก Excel สำเร็จ', `ดาวน์โหลดไฟล์ ${fileName} เรียบร้อยแล้ว`, 'success');
   };
@@ -424,7 +442,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
       printElement.style.display = 'block';
 
       const classNameClean = (currentClass?.name || 'Class').replace(/[\/\\?%*:|"<>]/g, '_');
-      const fileName = `ArtRoll_รายงานคะแนน_${classNameClean}_${new Date().toISOString().split('T')[0]}.pdf`;
+      const fileName = `ArtRoll_รายงานคะแนน_${classNameClean}_${getLocalDateString()}.pdf`;
 
       await exportElementToPdf(printElement, {
         orientation: 'landscape',
@@ -460,73 +478,91 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className={`fixed inset-0 z-[9999] flex items-center justify-center ${isMaximized ? 'p-0' : 'p-1 sm:p-2 md:p-3'} bg-black/85 backdrop-blur-md transition-all animate-in fade-in duration-200`}>
-      <div className={`relative w-full ${isMaximized ? 'max-w-none h-full rounded-none border-0' : 'max-w-[99vw] xl:max-w-[98rem] h-[96vh] rounded-2xl sm:rounded-3xl border-2 border-[#d4af37]/40'} overflow-hidden shadow-[0_25px_60px_rgba(0,0,0,0.9),0_0_35px_rgba(212,175,55,0.18)] bg-[#051a12] text-[#fcfbf7] flex flex-col transition-all animate-in zoom-in-95 duration-200`}>
-        
+    <div className={`fixed inset-0 z-[9999] flex items-center justify-center ${isMaximized ? 'p-0' : 'p-1 sm:p-2 md:p-3'} bg-slate-900/50 backdrop-blur-sm transition-all animate-in fade-in duration-200`}>
+      <div className={`relative w-full ${isMaximized ? 'max-w-none h-full rounded-none border-0' : 'max-w-[99vw] xl:max-w-[98rem] h-[96vh] rounded-2xl sm:rounded-3xl border border-[#dec98b]'} overflow-hidden shadow-[0_25px_60px_-15px_rgba(20,32,27,0.3)] bg-white text-[#14201b] flex flex-col transition-all animate-in zoom-in-95 duration-200`}>
+
         {/* MODAL HEADER (Hidden in Print) */}
-        <div className="no-print px-2.5 sm:px-4 py-2 border-b border-[#d4af37]/25 bg-gradient-to-r from-[#03150e] via-[#052217] to-[#041a12] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="no-print px-2.5 sm:px-4 py-2.5 border-b border-[#e8e1d1] bg-[#faf8f3] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="p-1.5 rounded-xl bg-gradient-to-br from-[#d4af37]/20 to-[#10b981]/20 border border-[#d4af37]/40 text-[#d4af37] shadow-inner shrink-0">
-              <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5 text-[#f3d375]" />
+            <div className="p-1.5 rounded-xl bg-[#064e3b] border border-[#c9a227]/60 text-[#e6c568] shadow-xs shrink-0">
+              <FileSpreadsheet className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="flex items-center flex-wrap gap-1.5 min-w-0">
-              <h2 className="text-sm sm:text-base font-black text-[#fcfbf7] tracking-tight whitespace-nowrap">
+              <h2 className="text-sm sm:text-base font-black text-[#0f291e] tracking-tight whitespace-nowrap">
                 สรุปคะแนน & การส่งงาน
               </h2>
-              
+
               {/* School Selector Dropdown */}
-              <div className="flex items-center gap-1 bg-[#031810] border border-[#d4af37]/40 rounded-lg px-2 py-0.5 shadow-inner">
-                <SchoolIcon className="w-3 h-3 text-[#d4af37] shrink-0" />
+              <div className="flex items-center gap-1 bg-white border border-[#dfd8c8] rounded-lg px-2 py-0.5 shadow-xs">
+                <SchoolIcon className="w-3 h-3 text-[#9a7418] shrink-0" />
                 <select
                   id="grade-summary-school-select"
                   value={activeSchoolId}
                   onChange={(e) => handleSchoolChange(e.target.value)}
-                  className="bg-transparent text-[#f3d375] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[120px] sm:max-w-[160px] truncate"
+                  className="bg-transparent text-[#0f291e] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[120px] sm:max-w-[160px] truncate"
                   title="เลือกโรงเรียน"
                 >
                   {schools.map(s => (
-                    <option key={s.id} value={s.id} className="bg-[#031810] text-white">
+                    <option key={s.id} value={s.id} className="bg-white text-[#14201b]">
                       {s.name}
                     </option>
                   ))}
                 </select>
               </div>
 
-              {/* Classroom Selector Dropdown (filtered by school) */}
-              <div className="flex items-center gap-1 bg-[#031810] border border-[#d4af37]/40 rounded-lg px-2 py-0.5 shadow-inner">
-                <span className="text-[11px] sm:text-xs text-[#d4af37] font-semibold">ห้อง:</span>
+              {/* Classroom Selector Dropdown */}
+              <div className="flex items-center gap-1 bg-white border border-[#d6e4dd] rounded-lg px-2 py-0.5 shadow-xs">
+                <span className="text-[11px] sm:text-xs text-[#047857] font-semibold">ห้อง:</span>
                 <select
                   id="grade-summary-class-select"
                   value={activeClassId}
                   onChange={(e) => handleClassChange(e.target.value)}
-                  className="bg-transparent text-[#f3d375] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[90px] sm:max-w-[120px] truncate"
+                  className="bg-transparent text-[#0f291e] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[90px] sm:max-w-[120px] truncate"
                   title="เลือกห้องเรียน"
                 >
                   {currentSchoolClassrooms.map(c => (
-                    <option key={c.id} value={c.id} className="bg-[#031810] text-white">
+                    <option key={c.id} value={c.id} className="bg-white text-[#14201b]">
                       {c.name}
                     </option>
                   ))}
                 </select>
               </div>
 
+              {/* Subject Selector Dropdown */}
+              <div className="flex items-center gap-1 bg-white border border-[#dec98b] rounded-lg px-2 py-0.5 shadow-xs">
+                <BookOpen className="w-3 h-3 shrink-0" style={{ color: currentSubject?.color || '#9a7418' }} />
+                <select
+                  id="grade-summary-subject-select"
+                  value={activeSubjectId}
+                  onChange={(e) => setSelectedSubjectId(e.target.value)}
+                  className="bg-transparent text-[#0f291e] font-bold text-[11px] sm:text-xs outline-none cursor-pointer max-w-[120px] sm:max-w-[165px] truncate"
+                  title="เลือกรายวิชา"
+                >
+                  {subjects.map(subj => (
+                    <option key={subj.id} value={subj.id} className="bg-white text-[#14201b]">
+                      {subj.code ? `${subj.code} ${subj.name}` : subj.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {/* Summary info tag */}
-              <span className="hidden lg:inline-block text-[11px] text-[#d4af37]/80 font-medium px-2 py-0.5 rounded-md bg-black/30 border border-white/5 truncate">
+              <span className="hidden lg:inline-block text-[11px] text-[#7c5d12] font-semibold px-2 py-0.5 rounded-md bg-[#faf5e6] border border-[#e6d7ad] truncate tabular-nums">
                 นักเรียน {classStudents.length} คน | งาน {classAssignments.length} ชิ้น | รวม {grandTotalMax} คะแนน
               </span>
             </div>
           </div>
 
           <div className="flex items-center flex-wrap gap-1 sm:gap-1.5 ml-auto">
-            {/* View Mode Toggle: Table vs Student Check */}
-            <div className="flex items-center p-0.5 bg-black/40 rounded-lg border border-white/10 text-xs">
+            {/* View Mode Toggle */}
+            <div className="flex items-center p-0.5 bg-white rounded-lg border border-[#e2dccb] text-xs shadow-xs">
               <button
                 type="button"
                 onClick={() => setViewMode('table')}
                 className={`px-2 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1 text-xs ${
                   viewMode === 'table'
-                    ? 'bg-[#d4af37] text-[#02140d] shadow'
-                    : 'text-gray-300 hover:text-white'
+                    ? 'bg-[#065f46] text-white shadow-xs'
+                    : 'text-[#5c6860] hover:text-[#14201b]'
                 }`}
               >
                 <FileSpreadsheet className="w-3 h-3" />
@@ -537,8 +573,8 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 onClick={() => setViewMode('student-check')}
                 className={`px-2 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1 text-xs ${
                   viewMode === 'student-check'
-                    ? 'bg-[#10b981] text-white shadow'
-                    : 'text-gray-300 hover:text-white'
+                    ? 'bg-[#b08826] text-white shadow-xs'
+                    : 'text-[#5c6860] hover:text-[#14201b]'
                 }`}
               >
                 <UserCheck className="w-3 h-3" />
@@ -546,24 +582,13 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
               </button>
             </div>
 
-            {/* Notification Bell Button inside Grade Summary Modal */}
-            <button
-              type="button"
-              onClick={openNotificationModal}
-              className="p-1.5 sm:px-2 sm:py-1 bg-white/[0.07] hover:bg-white/[0.14] text-[#fcfbf7] border border-white/15 hover:border-[#d4af37]/50 rounded-lg text-xs font-bold transition-all flex items-center gap-1 cursor-pointer active:scale-95"
-              title="เปิดการแจ้งเตือน & ประวัติกิจกรรม"
-            >
-              <Bell className="w-3.5 h-3.5 text-[#f3d375]" />
-              <span className="hidden xl:inline">แจ้งเตือน</span>
-            </button>
-
             <button
               type="button"
               onClick={() => setShowConfig(!showConfig)}
               className={`p-1.5 sm:px-2 sm:py-1 rounded-lg text-xs font-bold border transition-all flex items-center gap-1 cursor-pointer active:scale-95 ${
                 showConfig
-                  ? 'bg-[#d4af37] text-[#02140d] border-[#d4af37] shadow-md shadow-[#d4af37]/30'
-                  : 'bg-white/[0.06] text-[#fcfbf7] border-white/15 hover:border-[#d4af37]/40'
+                  ? 'bg-[#b08826] text-white border-[#b08826] shadow-xs'
+                  : 'bg-white text-[#374151] border-[#e2dccb] hover:border-[#c9a227]'
               }`}
               title="ปรับสัดส่วนคะแนน"
             >
@@ -571,45 +596,41 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
               <span className="hidden sm:inline">{showConfig ? 'ซ่อนเกณฑ์' : 'ปรับเกณฑ์'}</span>
             </button>
 
-            {/* EXCEL EXPORT BUTTON */}
             <button
               type="button"
               onClick={handleExportExcel}
-              className="p-1.5 sm:px-2.5 sm:py-1 bg-gradient-to-r from-[#059669] via-[#10b981] to-[#047857] text-white text-xs font-bold rounded-lg shadow-sm hover:brightness-110 transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+              className="p-1.5 sm:px-2.5 sm:py-1 bg-gradient-to-r from-[#065f46] to-[#047857] text-white text-xs font-bold rounded-lg shadow-xs hover:brightness-105 transition-all flex items-center gap-1 cursor-pointer active:scale-95"
               title="ดาวน์โหลดไฟล์ Excel (.xlsx)"
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Excel</span>
             </button>
 
-            {/* DIRECT PDF EXPORT BUTTON */}
             <button
               type="button"
               onClick={handleExportPdf}
               disabled={isExportingPdf}
-              className="p-1.5 sm:px-2.5 sm:py-1 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02130c] text-xs font-bold rounded-lg shadow-sm hover:brightness-110 transition-all flex items-center gap-1 cursor-pointer active:scale-95 disabled:opacity-50"
+              className="p-1.5 sm:px-2.5 sm:py-1 luxury-btn-gold text-xs rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-50"
               title="ดาวน์โหลดเป็นไฟล์ PDF (.pdf)"
             >
               <FileText className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{isExportingPdf ? 'สร้าง...' : 'PDF'}</span>
             </button>
 
-            {/* PRINT A4 BUTTON */}
             <button
               type="button"
               onClick={handlePrint}
-              className="p-1.5 sm:px-2.5 sm:py-1 bg-white/10 hover:bg-white/20 text-[#fcfbf7] border border-white/20 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+              className="p-1.5 sm:px-2.5 sm:py-1 bg-white hover:bg-stone-100 text-[#14201b] border border-[#ddd6c5] text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95"
               title="พิมพ์เอกสาร A4 หรือบันทึกผ่านหน้าต่างเบราว์เซอร์"
             >
-              <Printer className="w-3.5 h-3.5" />
+              <Printer className="w-3.5 h-3.5 text-[#5c6860]" />
               <span className="hidden sm:inline">พิมพ์ A4</span>
             </button>
 
-            {/* FULLSCREEN MAXIMIZE/RESTORE BUTTON */}
             <button
               type="button"
               onClick={() => setIsMaximized(!isMaximized)}
-              className="p-1.5 sm:px-2 sm:py-1 bg-[#d4af37]/20 hover:bg-[#d4af37]/30 text-[#f3d375] border border-[#d4af37]/40 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95"
+              className="p-1.5 sm:px-2 sm:py-1 bg-[#faf5e6] hover:bg-[#f2e8cc] text-[#8f6d18] border border-[#dec98b] text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer active:scale-95"
               title={isMaximized ? "ย่อหน้าต่างกลับ" : "ขยายเต็มหน้าจอเพื่อดูรายชื่อนักเรียนชัดเจน"}
             >
               {isMaximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -619,7 +640,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
             <button
               type="button"
               onClick={onClose}
-              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 text-gray-300 hover:text-white flex items-center justify-center transition-all cursor-pointer active:scale-90 ml-0.5"
+              className="w-7 h-7 rounded-lg bg-white hover:bg-stone-100 text-[#5c6860] hover:text-[#14201b] border border-[#e5dfd0] flex items-center justify-center transition-all cursor-pointer active:scale-90 ml-0.5"
               title="ปิดหน้าต่าง"
             >
               <X className="w-4 h-4" />
@@ -627,74 +648,79 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
           </div>
         </div>
 
-        {/* EXAM SCORE CRITERIA & CONFIG BAR (Collapsible) */}
+        {/* EXAM SCORE CRITERIA & CONFIG BAR */}
         {showConfig && (
-          <div className="no-print p-4 bg-[#02130c] border-b border-[#d4af37]/30 animate-in slide-in-from-top-2 duration-150">
+          <div className="no-print p-4 bg-[#fcfbf8] border-b border-[#e8e1d1] animate-in slide-in-from-top-2 duration-150">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
-                <h4 className="text-xs font-bold text-[#f3d375] flex items-center gap-1.5">
-                  <Sliders className="w-3.5 h-3.5 text-[#d4af37]" />
+                <h4 className="text-xs font-bold text-[#8f6d18] flex items-center gap-1.5">
+                  <Sliders className="w-3.5 h-3.5 text-[#b08826]" />
                   กำหนดสัดส่วนคะแนนเต็ม (เพื่อคำนวณเกรดและร้อยละ)
                 </h4>
-                <p className="text-[11px] text-gray-400 mt-0.5">
+                <p className="text-[11px] text-[#5c6860] mt-0.5">
                   ชิ้นงานศิลปะรวม {totalAssignmentMax} คะแนน + ปรับคะแนนสอบกลางภาค ปลายภาค และจิตพิสัย
                 </p>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="bg-black/40 p-2 rounded-xl border border-white/10">
-                  <label className="block text-[10px] text-gray-400 font-semibold">งานศิลปะทั้งหมด</label>
-                  <div className="text-sm font-black text-[#10b981] mt-0.5">
-                    {totalAssignmentMax} <span className="text-[10px] font-normal text-gray-400">({classAssignments.length} งาน)</span>
+                <div className="bg-white p-2 rounded-xl border border-[#e5dfd0]">
+                  <label className="block text-[10px] text-[#6b7770] font-semibold">งานศิลปะทั้งหมด</label>
+                  <div className="text-sm font-black text-[#047857] mt-0.5 tabular-nums">
+                    {totalAssignmentMax} <span className="text-[10px] font-normal text-[#6b7770]">({classAssignments.length} งาน)</span>
                   </div>
                 </div>
 
-                <div className="bg-black/40 p-2 rounded-xl border border-white/10">
-                  <label className="block text-[10px] text-[#f3d375] font-semibold">สอบกลางภาค</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
+                <div className="bg-white p-2 rounded-xl border border-[#e5dfd0]">
+                  <label className="block text-[10px] text-[#8f6d18] font-semibold">สอบกลางภาค</label>
+                  <ScoreInput
                     value={midtermMax}
-                    onChange={(e) => handleSaveConfig(Number(e.target.value) || 0, finalMax, affectiveMax)}
-                    className="w-full bg-white/5 border border-[#d4af37]/40 rounded-lg px-2 py-0.5 text-xs text-white font-bold outline-none mt-0.5"
+                    min={0}
+                    max={100}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="20"
+                    onChange={(val) => handleSaveConfig(val, finalMax, affectiveMax)}
+                    className="w-full bg-[#faf9f5] border border-[#ddd6c5] focus:border-[#b08826] rounded-lg px-2 py-0.5 text-xs text-[#0f291e] font-bold outline-none mt-0.5"
                   />
                 </div>
 
-                <div className="bg-black/40 p-2 rounded-xl border border-white/10">
-                  <label className="block text-[10px] text-[#f3d375] font-semibold">สอบปลายภาค</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
+                <div className="bg-white p-2 rounded-xl border border-[#e5dfd0]">
+                  <label className="block text-[10px] text-[#8f6d18] font-semibold">สอบปลายภาค</label>
+                  <ScoreInput
                     value={finalMax}
-                    onChange={(e) => handleSaveConfig(midtermMax, Number(e.target.value) || 0, affectiveMax)}
-                    className="w-full bg-white/5 border border-[#d4af37]/40 rounded-lg px-2 py-0.5 text-xs text-white font-bold outline-none mt-0.5"
+                    min={0}
+                    max={100}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="30"
+                    onChange={(val) => handleSaveConfig(midtermMax, val, affectiveMax)}
+                    className="w-full bg-[#faf9f5] border border-[#ddd6c5] focus:border-[#b08826] rounded-lg px-2 py-0.5 text-xs text-[#0f291e] font-bold outline-none mt-0.5"
                   />
                 </div>
 
-                <div className="bg-black/40 p-2 rounded-xl border border-white/10">
-                  <label className="block text-[10px] text-[#10b981] font-semibold">จิตพิสัย/เวลาเรียน</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
+                <div className="bg-white p-2 rounded-xl border border-[#e5dfd0]">
+                  <label className="block text-[10px] text-[#047857] font-semibold">จิตพิสัย/เวลาเรียน</label>
+                  <ScoreInput
                     value={affectiveMax}
-                    onChange={(e) => handleSaveConfig(midtermMax, finalMax, Number(e.target.value) || 0)}
-                    className="w-full bg-white/5 border border-[#10b981]/40 rounded-lg px-2 py-0.5 text-xs text-white font-bold outline-none mt-0.5"
+                    min={0}
+                    max={100}
+                    allowDecimal={false}
+                    blankWhenZero={false}
+                    placeholder="10"
+                    onChange={(val) => handleSaveConfig(midtermMax, finalMax, val)}
+                    className="w-full bg-[#faf9f5] border border-[#cfe0d7] focus:border-[#047857] rounded-lg px-2 py-0.5 text-xs text-[#0f291e] font-bold outline-none mt-0.5"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Quick action bar */}
-            <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-gray-300 flex items-center gap-2">
+            <div className="mt-3 pt-2.5 border-t border-[#efeae0] flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-[#374151] flex items-center gap-2 flex-wrap">
                 <span>คะแนนเต็มรวมทั้งหมด:</span>
-                <span className="px-2.5 py-0.5 rounded-lg bg-[#d4af37]/20 border border-[#d4af37]/40 font-black text-[#f3d375]">
+                <span className="px-2.5 py-0.5 rounded-lg bg-[#faf5e6] border border-[#dec98b] font-black text-[#8f6d18] tabular-nums">
                   {grandTotalMax} คะแนน
                 </span>
-                <span className="text-[11px] text-gray-400">
+                <span className="text-[11px] text-[#6b7770]">
                   (เกณฑ์ตัดเกรด: 80%=4, 75%=3.5, 70%=3, 65%=2.5, 60%=2, 55%=1.5, 50%=1)
                 </span>
               </div>
@@ -703,7 +729,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 <button
                   type="button"
                   onClick={() => handleQuickFillAffective(affectiveMax)}
-                  className="px-2.5 py-1 rounded-lg bg-[#10b981]/20 hover:bg-[#10b981]/30 border border-[#10b981]/40 text-[#10b981] text-[11px] font-semibold transition-all cursor-pointer active:scale-95"
+                  className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-[11px] font-semibold transition-all cursor-pointer active:scale-95"
                 >
                   ⚡ ให้จิตพิสัยเต็ม {affectiveMax} ทุกคน
                 </button>
@@ -712,28 +738,27 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
           </div>
         )}
 
-        {/* FILTER & STATS BAR (Hidden in Print) */}
-        <div className="no-print px-2.5 sm:px-4 py-1.5 bg-[#031810]/80 border-b border-[#d4af37]/20 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          {/* Search and status filters */}
+        {/* FILTER & STATS BAR */}
+        <div className="no-print px-2.5 sm:px-4 py-2 bg-white border-b border-[#ece6d8] flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex items-center flex-wrap gap-1.5">
             <div className="relative w-40 sm:w-56">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#9a7418]" />
               <input
                 type="text"
                 placeholder="ค้นหาชื่อ, เลขที่, รหัส..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full bg-[#02130c] border border-white/15 focus:border-[#d4af37] rounded-lg pl-7 pr-2 py-1 text-xs text-[#fcfbf7] outline-none"
+                className="w-full bg-[#faf9f5] border border-[#ddd6c5] focus:border-[#b08826] rounded-lg pl-7 pr-2 py-1 text-xs text-[#14201b] placeholder-[#9ca3af] outline-none"
               />
             </div>
 
             {viewMode === 'table' && (
-              <div className="flex items-center gap-0.5 bg-black/40 p-0.5 rounded-lg border border-white/10 text-xs">
+              <div className="flex items-center gap-0.5 bg-[#faf9f5] p-0.5 rounded-lg border border-[#e5dfd0] text-xs">
                 <button
                   type="button"
                   onClick={() => setFilterStatus('all')}
                   className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
-                    filterStatus === 'all' ? 'bg-[#d4af37] text-black font-bold' : 'text-gray-300 hover:text-white'
+                    filterStatus === 'all' ? 'bg-[#065f46] text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                   }`}
                 >
                   ทั้งหมด ({studentRows.length})
@@ -742,7 +767,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                   type="button"
                   onClick={() => setFilterStatus('complete')}
                   className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
-                    filterStatus === 'complete' ? 'bg-[#10b981] text-white font-bold' : 'text-gray-300 hover:text-white'
+                    filterStatus === 'complete' ? 'bg-emerald-600 text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                   }`}
                 >
                   ส่งครบ ({stats.complete})
@@ -751,7 +776,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                   type="button"
                   onClick={() => setFilterStatus('incomplete')}
                   className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
-                    filterStatus === 'incomplete' ? 'bg-rose-600 text-white font-bold' : 'text-gray-300 hover:text-white'
+                    filterStatus === 'incomplete' ? 'bg-rose-600 text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                   }`}
                 >
                   ค้างส่ง ({stats.incomplete})
@@ -760,7 +785,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                   type="button"
                   onClick={() => setFilterStatus('passed')}
                   className={`px-2 py-0.5 rounded-md font-medium transition-all text-xs cursor-pointer ${
-                    filterStatus === 'passed' ? 'bg-teal-600 text-white font-bold' : 'text-gray-300 hover:text-white'
+                    filterStatus === 'passed' ? 'bg-teal-600 text-white font-bold' : 'text-[#5c6860] hover:text-[#14201b]'
                   }`}
                 >
                   ผ่าน ({stats.passCount})
@@ -769,42 +794,40 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
             )}
           </div>
 
-          {/* Quick Summary Chips */}
           <div className="flex items-center gap-1.5 text-xs">
-            <div className="px-2.5 py-0.5 rounded-lg bg-black/40 border border-white/10 flex items-center gap-1 whitespace-nowrap text-[11px]">
-              <TrendingUp className="w-3 h-3 text-[#f3d375]" />
-              <span className="text-gray-400">เฉลี่ยรวม:</span>
-              <span className="font-bold text-[#f3d375]">{stats.avgScore}</span>
-              <span className="text-[10px] text-gray-400">({stats.avgPct}%)</span>
+            <div className="px-2.5 py-0.5 rounded-lg bg-[#faf5e6] border border-[#e6d7ad] flex items-center gap-1 whitespace-nowrap text-[11px] tabular-nums">
+              <TrendingUp className="w-3 h-3 text-[#9a7418]" />
+              <span className="text-[#6b7770]">เฉลี่ยรวม:</span>
+              <span className="font-bold text-[#8f6d18]">{stats.avgScore}</span>
+              <span className="text-[10px] text-[#6b7770]">({stats.avgPct}%)</span>
             </div>
 
-            <div className="px-2.5 py-0.5 rounded-lg bg-black/40 border border-white/10 flex items-center gap-1 whitespace-nowrap text-[11px]">
-              <Award className="w-3 h-3 text-[#10b981]" />
-              <span className="text-gray-400">เกรด 4:</span>
-              <span className="font-bold text-[#10b981]">{stats.grade4Count} คน</span>
+            <div className="px-2.5 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center gap-1 whitespace-nowrap text-[11px] tabular-nums">
+              <Award className="w-3 h-3 text-emerald-700" />
+              <span className="text-[#5c6860]">เกรด 4:</span>
+              <span className="font-bold text-emerald-800">{stats.grade4Count} คน</span>
             </div>
           </div>
         </div>
 
         {/* MAIN DATA CONTAINER */}
-        <div className="flex-1 min-h-0 overflow-auto p-2 sm:p-3 bg-[#03150e]/60">
-          
-          {/* EMPTY STATE IF NO STUDENTS */}
+        <div className="flex-1 min-h-0 overflow-auto p-2 sm:p-3 bg-[#faf9f6]">
+
           {classStudents.length === 0 ? (
-            <div className="py-16 text-center text-gray-300 space-y-3">
-              <Users className="w-12 h-12 text-[#d4af37]/60 mx-auto" />
-              <h3 className="text-base font-bold text-white">
+            <div className="py-16 text-center text-[#5c6860] space-y-3">
+              <Users className="w-12 h-12 text-[#b08826] mx-auto" />
+              <h3 className="text-base font-bold text-[#0f291e]">
                 ยังไม่มีข้อมูลนักเรียนในห้อง {currentClass?.name || 'นี้'}
               </h3>
-              <p className="text-xs text-gray-400 max-w-md mx-auto">
+              <p className="text-xs text-[#6b7770] max-w-md mx-auto">
                 กรุณาเลือกห้องเรียนที่มีนักเรียนจากเมนูด้านบน หรือเพิ่มรายชื่อนักเรียนในแท็บ "จัดการข้อมูล"
               </p>
-              <div className="pt-2 flex justify-center gap-2">
+              <div className="pt-2 flex justify-center gap-2 flex-wrap">
                 {classRooms.map(c => (
                   <button
                     key={c.id}
                     onClick={() => setActiveClassId(c.id)}
-                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-[#d4af37]/20 border border-[#d4af37]/40 text-[#f3d375] text-xs font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#faf5e6] border border-[#dec98b] text-[#8f6d18] text-xs font-bold cursor-pointer shadow-xs"
                   >
                     ดูห้อง {c.name}
                   </button>
@@ -812,19 +835,19 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
               </div>
             </div>
           ) : viewMode === 'student-check' ? (
-            /* STUDENT CHECK VIEW MODE: Interactive Grade Cards for Students */
+            /* STUDENT CHECK VIEW MODE */
             <div className="space-y-4">
-              <div className="p-3 bg-gradient-to-r from-[#042116] to-[#021810] rounded-2xl border border-[#d4af37]/30 flex items-center justify-between">
+              <div className="p-3.5 bg-white rounded-2xl border border-[#e5decb] flex items-center justify-between shadow-xs">
                 <div>
-                  <h4 className="text-sm font-bold text-[#f3d375] flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4 text-[#10b981]" />
+                  <h4 className="text-sm font-bold text-[#0f291e] flex items-center gap-1.5">
+                    <UserCheck className="w-4 h-4 text-[#047857]" />
                     โหมดตรวจสอบคะแนนสำหรับนักเรียน (Student Grade Check)
                   </h4>
-                  <p className="text-xs text-gray-300">
+                  <p className="text-xs text-[#5c6860]">
                     นักเรียนสามารถค้นหาชื่อหรือเลขที่เพื่อดูผลการประเมิน รายการงานที่ส่งแล้ว และคะแนนสอบรายวิชา
                   </p>
                 </div>
-                <span className="text-xs font-bold text-gray-400">
+                <span className="text-xs font-bold text-[#6b7770]">
                   แสดง {filteredRows.length} คน
                 </span>
               </div>
@@ -833,76 +856,69 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 {filteredRows.map(row => (
                   <div
                     key={row.student.id}
-                    className="bg-[#042015]/90 border border-[#d4af37]/30 rounded-2xl p-4 shadow-xl hover:border-[#d4af37] transition-all relative overflow-hidden group"
+                    className="bg-white border border-[#e6e0d0] rounded-2xl p-4 shadow-sm hover:border-[#c9a227] transition-all relative overflow-hidden group"
                   >
-                    {/* Top Student Header */}
-                    <div className="flex items-start justify-between pb-3 border-b border-white/10">
+                    <div className="flex items-start justify-between pb-3 border-b border-[#f0ece1]">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#d4af37] to-[#10b981] p-0.5 flex items-center justify-center">
-                          <div className="w-full h-full bg-[#03150e] rounded-[10px] flex items-center justify-center font-mono font-bold text-xs text-[#f3d375]">
-                            {row.student.studentNumber}
-                          </div>
+                        <div className="w-9 h-9 rounded-xl bg-[#064e3b] text-[#e6c568] flex items-center justify-center font-mono font-bold text-xs shadow-xs">
+                          {row.student.studentNumber}
                         </div>
                         <div>
-                          <h4 className="text-sm font-bold text-white group-hover:text-[#f3d375] transition-colors">
+                          <h4 className="text-sm font-bold text-[#0f291e] group-hover:text-[#047857] transition-colors">
                             {row.student.name}
                           </h4>
-                          <p className="text-[11px] text-gray-400 font-mono">
+                          <p className="text-[11px] text-[#6b7770] font-mono">
                             รหัส: {row.student.studentCode || '-'} | ห้อง {currentClass?.name}
                           </p>
                         </div>
                       </div>
 
-                      {/* Grade Badge */}
                       <div className="text-right">
                         <span className={`inline-block px-2.5 py-1 rounded-xl text-xs font-black ${
-                          row.grade === '4' ? 'bg-[#10b981] text-white' :
+                          row.grade === '4' ? 'bg-emerald-600 text-white' :
                           row.grade === '3.5' || row.grade === '3' ? 'bg-teal-600 text-white' :
-                          row.grade === '2.5' || row.grade === '2' ? 'bg-amber-500 text-black font-bold' :
+                          row.grade === '2.5' || row.grade === '2' ? 'bg-amber-500 text-white' :
                           row.grade === '1.5' || row.grade === '1' ? 'bg-orange-500 text-white' :
                           'bg-rose-600 text-white'
                         }`}>
                           เกรด {row.grade}
                         </span>
-                        <div className="text-[10px] text-gray-400 mt-0.5">
+                        <div className="text-[10px] text-[#6b7770] mt-0.5 tabular-nums">
                           {row.percentage.toFixed(1)}%
                         </div>
                       </div>
                     </div>
 
-                    {/* Score Breakdown Grid */}
-                    <div className="grid grid-cols-4 gap-2 my-3 text-center">
-                      <div className="bg-black/30 p-1.5 rounded-xl border border-white/5">
-                        <span className="block text-[9px] text-gray-400">งานเก็บ ({totalAssignmentMax})</span>
-                        <span className="text-xs font-bold text-[#10b981]">{row.totalAssignmentScore}</span>
+                    <div className="grid grid-cols-4 gap-2 my-3 text-center tabular-nums">
+                      <div className="bg-[#faf9f5] p-1.5 rounded-xl border border-[#ece8dc]">
+                        <span className="block text-[9px] text-[#6b7770]">งานเก็บ ({totalAssignmentMax})</span>
+                        <span className="text-xs font-bold text-emerald-700">{row.totalAssignmentScore}</span>
                       </div>
-                      <div className="bg-black/30 p-1.5 rounded-xl border border-white/5">
-                        <span className="block text-[9px] text-gray-400">กลางภาค ({midtermMax})</span>
-                        <span className="text-xs font-bold text-[#f3d375]">{row.midtermScore}</span>
+                      <div className="bg-[#faf9f5] p-1.5 rounded-xl border border-[#ece8dc]">
+                        <span className="block text-[9px] text-[#6b7770]">กลางภาค ({midtermMax})</span>
+                        <span className="text-xs font-bold text-[#8f6d18]">{row.midtermScore}</span>
                       </div>
-                      <div className="bg-black/30 p-1.5 rounded-xl border border-white/5">
-                        <span className="block text-[9px] text-gray-400">ปลายภาค ({finalMax})</span>
-                        <span className="text-xs font-bold text-[#f3d375]">{row.finalScore}</span>
+                      <div className="bg-[#faf9f5] p-1.5 rounded-xl border border-[#ece8dc]">
+                        <span className="block text-[9px] text-[#6b7770]">ปลายภาค ({finalMax})</span>
+                        <span className="text-xs font-bold text-[#8f6d18]">{row.finalScore}</span>
                       </div>
-                      <div className="bg-black/30 p-1.5 rounded-xl border border-white/5">
-                        <span className="block text-[9px] text-gray-400">จิตพิสัย ({affectiveMax})</span>
-                        <span className="text-xs font-bold text-[#34d399]">{row.affectiveScore}</span>
+                      <div className="bg-[#faf9f5] p-1.5 rounded-xl border border-[#ece8dc]">
+                        <span className="block text-[9px] text-[#6b7770]">จิตพิสัย ({affectiveMax})</span>
+                        <span className="text-xs font-bold text-teal-700">{row.affectiveScore}</span>
                       </div>
                     </div>
 
-                    {/* Total Score Summary Bar */}
-                    <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#d4af37]/15 to-[#10b981]/15 border border-[#d4af37]/30 mb-3 text-xs">
-                      <span className="text-gray-300">คะแนนรวมสุทธิ:</span>
-                      <span className="font-black text-[#fde047] text-sm">
+                    <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#faf5e6] border border-[#e6d7ad] mb-3 text-xs tabular-nums">
+                      <span className="text-[#5c6860] font-medium">คะแนนรวมสุทธิ:</span>
+                      <span className="font-black text-[#0f291e] text-sm">
                         {row.grandTotalScore} / {grandTotalMax} คะแนน
                       </span>
                     </div>
 
-                    {/* Individual Assignment Submission Checklist */}
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-gray-400 pb-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#6b7770] pb-1">
                         <span>รายการชิ้นงาน ({row.submittedCount}/{classAssignments.length})</span>
-                        <span className={row.isAllSubmitted ? 'text-[#10b981] font-bold' : 'text-rose-400 font-bold'}>
+                        <span className={row.isAllSubmitted ? 'text-emerald-700 font-bold' : 'text-rose-600 font-bold'}>
                           {row.isAllSubmitted ? '✓ ส่งครบถ้วน' : `ค้างส่ง ${classAssignments.length - row.submittedCount} งาน`}
                         </span>
                       </div>
@@ -912,16 +928,16 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                           <div
                             key={g.assignment.id}
                             className={`flex items-center justify-between p-1.5 rounded-lg text-xs ${
-                              g.isSubmitted ? 'bg-emerald-950/40 border border-emerald-500/20' : 'bg-rose-950/40 border border-rose-500/20'
+                              g.isSubmitted ? 'bg-emerald-50 border border-emerald-200' : 'bg-rose-50 border border-rose-200'
                             }`}
                           >
-                            <span className="truncate max-w-[150px] text-gray-200">
+                            <span className="truncate max-w-[150px] text-[#1f2937]">
                               {idx + 1}. {g.assignment.title}
                             </span>
                             <div className="flex items-center gap-1.5 shrink-0">
                               {g.isSubmitted ? (
                                 <>
-                                  <span className="font-bold text-[#10b981]">{g.score}/{g.assignment.maxScore}</span>
+                                  <span className="font-bold text-emerald-700 tabular-nums">{g.score}/{g.assignment.maxScore}</span>
                                   {g.grade?.artworkImage && (
                                     <button
                                       type="button"
@@ -930,7 +946,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                                         studentName: row.student.name,
                                         assignmentTitle: g.assignment.title
                                       })}
-                                      className="text-[#f3d375] hover:text-white"
+                                      className="text-[#9a7418] hover:text-[#0f291e] cursor-pointer"
                                       title="ดูภาพผลงาน"
                                     >
                                       <Eye className="w-3.5 h-3.5" />
@@ -938,7 +954,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                                   )}
                                 </>
                               ) : (
-                                <span className="text-[10px] text-rose-400 font-bold">ค้างส่ง</span>
+                                <span className="text-[10px] text-rose-600 font-bold">ค้างส่ง</span>
                               )}
                             </div>
                           </div>
@@ -951,19 +967,18 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
             </div>
           ) : (
             /* FULL CLASS SCREEN TABLE */
-            <div className="no-print overflow-x-auto rounded-2xl border border-[#d4af37]/30 shadow-2xl bg-[#02140d]/90">
+            <div className="no-print overflow-x-auto rounded-2xl border border-[#e5decb] shadow-sm bg-white">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="bg-gradient-to-r from-[#01140c] via-[#042416] to-[#01140c] text-[#f3d375] font-bold border-b border-[#d4af37]/40 sticky top-0 z-20 shadow-md">
-                    <th className="py-3 px-3 text-center w-12 border-r border-white/10">เลขที่</th>
-                    <th className="py-3 px-3 w-20 border-r border-white/10">รหัส</th>
-                    <th className="py-3 px-4 min-w-[140px] border-r border-white/10">ชื่อ-นามสกุล</th>
+                  <tr className="bg-[#064e3b] text-white font-bold border-b border-[#064e3b] sticky top-0 z-20">
+                    <th className="py-3 px-3 text-center w-12 border-r border-white/15">เลขที่</th>
+                    <th className="py-3 px-3 w-20 border-r border-white/15">รหัส</th>
+                    <th className="py-3 px-4 min-w-[140px] border-r border-white/15">ชื่อ-นามสกุล</th>
 
-                    {/* Individual Assignment Columns */}
                     {classAssignments.map((asgn, idx) => (
                       <th
                         key={asgn.id}
-                        className="py-3 px-2 text-center min-w-[95px] max-w-[130px] border-r border-white/10 bg-[#062c1d]/60"
+                        className="py-3 px-2 text-center min-w-[95px] max-w-[130px] border-r border-white/15 bg-[#065f46]"
                         title={`${asgn.title} (เต็ม ${asgn.maxScore} คะแนน)`}
                       >
                         <div className="truncate font-semibold text-white text-[11px]">
@@ -975,43 +990,41 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                       </th>
                     ))}
 
-                    <th className="py-3 px-2.5 text-center min-w-[85px] border-r border-white/10 bg-[#05291b]">
+                    <th className="py-3 px-2.5 text-center min-w-[85px] border-r border-white/15 bg-[#054a37]">
                       <div>รวมงานส่ง</div>
-                      <div className="text-[10px] text-gray-400">({classAssignments.length} ชิ้น)</div>
+                      <div className="text-[10px] text-emerald-200">({classAssignments.length} ชิ้น)</div>
                     </th>
 
-                    <th className="py-3 px-2.5 text-center min-w-[85px] border-r border-white/10 bg-[#063321] text-[#10b981]">
+                    <th className="py-3 px-2.5 text-center min-w-[85px] border-r border-white/15 bg-[#047857] text-white">
                       <div>คะแนนงาน</div>
-                      <div className="text-[10px] text-[#10b981]/80">(เต็ม {totalAssignmentMax})</div>
+                      <div className="text-[10px] text-emerald-100">(เต็ม {totalAssignmentMax})</div>
                     </th>
 
-                    {/* EXAM SCORE COLUMNS */}
-                    <th className="py-3 px-2.5 text-center min-w-[80px] border-r border-white/10 bg-[#1e1a06] text-[#f3d375]">
+                    <th className="py-3 px-2.5 text-center min-w-[80px] border-r border-white/15 bg-[#785a14] text-[#fef3c7]">
                       <div>สอบกลางภาค</div>
-                      <div className="text-[10px] text-[#f3d375]/80">(เต็ม {midtermMax})</div>
+                      <div className="text-[10px] text-amber-200">(เต็ม {midtermMax})</div>
                     </th>
 
-                    <th className="py-3 px-2.5 text-center min-w-[80px] border-r border-white/10 bg-[#1e1a06] text-[#f3d375]">
+                    <th className="py-3 px-2.5 text-center min-w-[80px] border-r border-white/15 bg-[#785a14] text-[#fef3c7]">
                       <div>สอบปลายภาค</div>
-                      <div className="text-[10px] text-[#f3d375]/80">(เต็ม {finalMax})</div>
+                      <div className="text-[10px] text-amber-200">(เต็ม {finalMax})</div>
                     </th>
 
-                    <th className="py-3 px-2.5 text-center min-w-[80px] border-r border-white/10 bg-[#0a2318] text-[#34d399]">
+                    <th className="py-3 px-2.5 text-center min-w-[80px] border-r border-white/15 bg-[#0f5c4d] text-teal-100">
                       <div>จิตพิสัย</div>
-                      <div className="text-[10px] text-[#34d399]/80">(เต็ม {affectiveMax})</div>
+                      <div className="text-[10px] text-teal-200">(เต็ม {affectiveMax})</div>
                     </th>
 
-                    {/* GRAND TOTAL & GRADE */}
-                    <th className="py-3 px-3 text-center min-w-[85px] border-r border-white/10 bg-[#2d2203] text-[#fde047]">
+                    <th className="py-3 px-3 text-center min-w-[85px] border-r border-white/15 bg-[#8f6d18] text-white">
                       <div>รวมสุทธิ</div>
-                      <div className="text-[10px] text-[#fde047]/80">(เต็ม {grandTotalMax})</div>
+                      <div className="text-[10px] text-amber-100">(เต็ม {grandTotalMax})</div>
                     </th>
 
-                    <th className="py-3 px-2 text-center w-14 border-r border-white/10 bg-[#16271a] text-emerald-300">
+                    <th className="py-3 px-2 text-center w-14 border-r border-white/15 bg-[#065f46] text-emerald-100">
                       %
                     </th>
 
-                    <th className="py-3 px-3 text-center w-16 border-r border-white/10 bg-[#2a1c02] text-[#fde047]">
+                    <th className="py-3 px-3 text-center w-16 border-r border-white/15 bg-[#785a14] text-amber-100">
                       เกรด
                     </th>
 
@@ -1020,10 +1033,10 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/10">
+                <tbody className="divide-y divide-[#efeae0]">
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={11 + classAssignments.length} className="py-12 text-center text-gray-400">
+                      <td colSpan={11 + classAssignments.length} className="py-12 text-center text-[#6b7770]">
                         ไม่พบข้อมูลนักเรียนตามเงื่อนไขที่เลือก
                       </td>
                     </tr>
@@ -1031,34 +1044,30 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                     filteredRows.map((row, idx) => (
                       <tr
                         key={row.student.id}
-                        className={`hover:bg-white/[0.04] transition-colors ${
-                          idx % 2 === 0 ? 'bg-black/20' : 'bg-transparent'
+                        className={`hover:bg-[#faf6ea]/60 transition-colors ${
+                          idx % 2 === 0 ? 'bg-white' : 'bg-[#fcfbf8]'
                         }`}
                       >
-                        {/* เลขที่ */}
-                        <td className="py-2.5 px-3 text-center font-bold text-[#f3d375] border-r border-white/10">
+                        <td className="py-2.5 px-3 text-center font-bold text-[#8f6d18] border-r border-[#efeae0] tabular-nums">
                           {row.student.studentNumber}
                         </td>
 
-                        {/* รหัส */}
-                        <td className="py-2.5 px-3 font-mono text-gray-400 text-[11px] border-r border-white/10">
+                        <td className="py-2.5 px-3 font-mono text-[#6b7770] text-[11px] border-r border-[#efeae0]">
                           {row.student.studentCode || '-'}
                         </td>
 
-                        {/* ชื่อ */}
-                        <td className="py-2.5 px-4 font-semibold text-white border-r border-white/10 whitespace-nowrap">
+                        <td className="py-2.5 px-4 font-semibold text-[#111827] border-r border-[#efeae0] whitespace-nowrap">
                           {row.student.name}
                         </td>
 
-                        {/* Individual Assignment Scores & Status */}
                         {row.studentGrades.map((g) => (
                           <td
                             key={g.assignment.id}
-                            className="py-2 px-2 text-center border-r border-white/10"
+                            className="py-2 px-2 text-center border-r border-[#efeae0]"
                           >
                             {g.isSubmitted ? (
                               <div className="flex items-center justify-center gap-1">
-                                <span className="font-bold text-[#10b981]">
+                                <span className="font-bold text-emerald-700 tabular-nums">
                                   {g.score}
                                 </span>
                                 {g.grade?.artworkImage && (
@@ -1069,7 +1078,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                                       studentName: row.student.name,
                                       assignmentTitle: g.assignment.title
                                     })}
-                                    className="w-4 h-4 rounded text-gray-400 hover:text-[#d4af37] transition-colors cursor-pointer"
+                                    className="w-4 h-4 rounded text-[#7a857e] hover:text-[#9a7418] transition-colors cursor-pointer"
                                     title="ดูรูปภาพผลงาน"
                                   >
                                     <Eye className="w-3.5 h-3.5" />
@@ -1077,89 +1086,78 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                                 )}
                               </div>
                             ) : (
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 font-medium">
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 border border-rose-200 font-semibold">
                                 ค้างส่ง
                               </span>
                             )}
                           </td>
                         ))}
 
-                        {/* รวมงานส่ง */}
-                        <td className="py-2.5 px-2.5 text-center border-r border-white/10">
-                          <span className={`font-bold ${row.isAllSubmitted ? 'text-[#10b981]' : 'text-amber-400'}`}>
+                        <td className="py-2.5 px-2.5 text-center border-r border-[#efeae0] tabular-nums">
+                          <span className={`font-bold ${row.isAllSubmitted ? 'text-emerald-700' : 'text-amber-700'}`}>
                             {row.submittedCount}/{classAssignments.length}
                           </span>
                         </td>
 
-                        {/* รวมคะแนนงานเก็บ */}
-                        <td className="py-2.5 px-2.5 text-center font-bold text-[#10b981] border-r border-white/10 bg-[#05291b]/30">
+                        <td className="py-2.5 px-2.5 text-center font-bold text-emerald-800 border-r border-[#efeae0] bg-emerald-50/50 tabular-nums">
                           {row.totalAssignmentScore}
                         </td>
 
-                        {/* EXAM: สอบกลางภาค (Editable) */}
-                        <td className="py-1.5 px-1.5 text-center border-r border-white/10 bg-[#1e1a06]/30">
-                          <input
-                            type="number"
-                            min="0"
+                        {/* EXAM: สอบกลางภาค (Editable via ScoreInput) */}
+                        <td className="py-1.5 px-1.5 text-center border-r border-[#efeae0] bg-amber-50/30">
+                          <ScoreInput
+                            value={row.midtermScore}
+                            min={0}
                             max={midtermMax}
-                            value={row.midtermScore === 0 ? '' : row.midtermScore}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const val = Math.min(Math.max(0, Number(e.target.value) || 0), midtermMax);
-                              handleExamScoreChange(row.student.id, 'midtermScore', val);
-                            }}
-                            className="w-14 text-center bg-black/60 border border-[#d4af37]/40 focus:border-[#d4af37] rounded-lg py-1 text-xs font-bold text-[#f3d375] outline-none"
+                            blankWhenZero={true}
+                            placeholder="-"
+                            onChange={(val) => handleExamScoreChange(row.student.id, 'midtermScore', val)}
+                            className="w-16 text-center bg-white border border-[#dfd2ae] focus:border-[#b08826] focus:ring-2 focus:ring-[#d4af37]/20 rounded-lg py-1 text-xs font-bold text-[#0f291e] outline-none placeholder:text-[#b8b09c]"
                           />
                         </td>
 
-                        {/* EXAM: สอบปลายภาค (Editable) */}
-                        <td className="py-1.5 px-1.5 text-center border-r border-white/10 bg-[#1e1a06]/30">
-                          <input
-                            type="number"
-                            min="0"
+                        {/* EXAM: สอบปลายภาค (Editable via ScoreInput) */}
+                        <td className="py-1.5 px-1.5 text-center border-r border-[#efeae0] bg-amber-50/30">
+                          <ScoreInput
+                            value={row.finalScore}
+                            min={0}
                             max={finalMax}
-                            value={row.finalScore === 0 ? '' : row.finalScore}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const val = Math.min(Math.max(0, Number(e.target.value) || 0), finalMax);
-                              handleExamScoreChange(row.student.id, 'finalScore', val);
-                            }}
-                            className="w-14 text-center bg-black/60 border border-[#d4af37]/40 focus:border-[#d4af37] rounded-lg py-1 text-xs font-bold text-[#f3d375] outline-none"
+                            blankWhenZero={true}
+                            placeholder="-"
+                            onChange={(val) => handleExamScoreChange(row.student.id, 'finalScore', val)}
+                            className="w-16 text-center bg-white border border-[#dfd2ae] focus:border-[#b08826] focus:ring-2 focus:ring-[#d4af37]/20 rounded-lg py-1 text-xs font-bold text-[#0f291e] outline-none placeholder:text-[#b8b09c]"
                           />
                         </td>
 
-                        {/* EXAM: จิตพิสัย (Editable) */}
-                        <td className="py-1.5 px-1.5 text-center border-r border-white/10 bg-[#0a2318]/30">
-                          <input
-                            type="number"
-                            min="0"
+                        {/* EXAM: จิตพิสัย (Editable via ScoreInput) */}
+                        <td className="py-1.5 px-1.5 text-center border-r border-[#efeae0] bg-emerald-50/25">
+                          <ScoreInput
+                            value={row.affectiveScore}
+                            min={0}
                             max={affectiveMax}
-                            value={row.affectiveScore === 0 ? '' : row.affectiveScore}
-                            placeholder="0"
-                            onChange={(e) => {
-                              const val = Math.min(Math.max(0, Number(e.target.value) || 0), affectiveMax);
-                              handleExamScoreChange(row.student.id, 'affectiveScore', val);
-                            }}
-                            className="w-14 text-center bg-black/60 border border-[#10b981]/40 focus:border-[#10b981] rounded-lg py-1 text-xs font-bold text-[#34d399] outline-none"
+                            blankWhenZero={true}
+                            placeholder="-"
+                            onChange={(val) => handleExamScoreChange(row.student.id, 'affectiveScore', val)}
+                            className="w-16 text-center bg-white border border-emerald-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 rounded-lg py-1 text-xs font-bold text-emerald-900 outline-none placeholder:text-[#b8b09c]"
                           />
                         </td>
 
                         {/* คะแนนรวมสุทธิ */}
-                        <td className="py-2.5 px-3 text-center font-black text-[#fde047] text-sm border-r border-white/10 bg-[#2d2203]/40">
+                        <td className="py-2.5 px-3 text-center font-black text-[#8f6d18] text-sm border-r border-[#efeae0] bg-[#faf5e6] tabular-nums">
                           {row.grandTotalScore}
                         </td>
 
                         {/* ร้อยละ % */}
-                        <td className="py-2.5 px-2 text-center font-semibold text-emerald-300 border-r border-white/10">
+                        <td className="py-2.5 px-2 text-center font-semibold text-emerald-800 border-r border-[#efeae0] tabular-nums">
                           {row.percentage.toFixed(0)}%
                         </td>
 
                         {/* เกรด */}
-                        <td className="py-2 px-2 text-center border-r border-white/10">
+                        <td className="py-2 px-2 text-center border-r border-[#efeae0]">
                           <span className={`inline-block px-2 py-0.5 rounded-lg text-xs font-black ${
-                            row.grade === '4' ? 'bg-[#10b981] text-white' :
+                            row.grade === '4' ? 'bg-emerald-600 text-white' :
                             row.grade === '3.5' || row.grade === '3' ? 'bg-teal-600 text-white' :
-                            row.grade === '2.5' || row.grade === '2' ? 'bg-amber-500 text-black font-bold' :
+                            row.grade === '2.5' || row.grade === '2' ? 'bg-amber-500 text-white' :
                             row.grade === '1.5' || row.grade === '1' ? 'bg-orange-500 text-white' :
                             'bg-rose-600 text-white'
                           }`}>
@@ -1170,11 +1168,11 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                         {/* สถานะ */}
                         <td className="py-2 px-3 text-center">
                           {row.isAllSubmitted ? (
-                            <span className="text-[11px] font-semibold text-[#10b981] flex items-center justify-center gap-1">
+                            <span className="text-[11px] font-semibold text-emerald-700 flex items-center justify-center gap-1">
                               <CheckCircle2 className="w-3.5 h-3.5" /> ครบถ้วน
                             </span>
                           ) : (
-                            <span className="text-[11px] font-semibold text-rose-400 flex items-center justify-center gap-1">
+                            <span className="text-[11px] font-semibold text-rose-600 flex items-center justify-center gap-1">
                               <AlertCircle className="w-3.5 h-3.5" /> ค้างส่ง
                             </span>
                           )}
@@ -1268,8 +1266,8 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         </div>
 
         {/* FOOTER (Hidden on Print) */}
-        <div className="no-print px-3 sm:px-4 py-1.5 border-t border-[#d4af37]/25 bg-gradient-to-r from-[#03150e] via-[#052217] to-[#041a12] flex items-center justify-between gap-2 shrink-0">
-          <div className="text-[11px] sm:text-xs text-gray-400 flex items-center gap-1.5 truncate">
+        <div className="no-print px-3 sm:px-4 py-2 border-t border-[#e8e1d1] bg-[#faf8f3] flex items-center justify-between gap-2 shrink-0">
+          <div className="text-[11px] sm:text-xs text-[#5c6860] flex items-center gap-1.5 truncate">
             <span>💡 กรอกคะแนนสอบกลางภาค/ปลายภาค/จิตพิสัยในตารางได้โดยตรง ระบบจะคำนวณเกรดและบันทึกอัตโนมัติ</span>
           </div>
 
@@ -1277,7 +1275,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20 text-[#fcfbf7] transition-all cursor-pointer active:scale-95"
+              className="px-4 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-stone-100 text-[#14201b] border border-[#ddd6c5] transition-all cursor-pointer active:scale-95"
             >
               ปิดหน้าต่าง
             </button>
@@ -1288,27 +1286,27 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
       {/* ARTWORK LIGHTBOX MODAL */}
       {previewImage && (
         <div
-          className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md"
+          className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-md"
           onClick={() => setPreviewImage(null)}
         >
           <div
-            className="relative max-w-2xl w-full bg-[#051a12] border-2 border-[#d4af37]/50 rounded-3xl p-4 sm:p-6 shadow-2xl"
+            className="relative max-w-2xl w-full bg-white border border-[#dec98b] rounded-3xl p-4 sm:p-6 shadow-2xl text-[#14201b]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+            <div className="flex items-center justify-between pb-3 border-b border-[#efeae0] mb-4">
               <div>
-                <h4 className="font-bold text-white text-sm sm:text-base">{previewImage.studentName}</h4>
-                <p className="text-xs text-[#d4af37]">{previewImage.assignmentTitle}</p>
+                <h4 className="font-bold text-[#0f291e] text-sm sm:text-base">{previewImage.studentName}</h4>
+                <p className="text-xs text-[#8f6d18]">{previewImage.assignmentTitle}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setPreviewImage(null)}
-                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-gray-300 flex items-center justify-center cursor-pointer"
+                className="w-7 h-7 rounded-full bg-[#f6f4ee] hover:bg-[#ece7db] text-[#5c6860] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="flex items-center justify-center bg-black/60 rounded-2xl overflow-hidden max-h-[60vh]">
+            <div className="flex items-center justify-center bg-[#faf9f5] border border-[#e6e0d0] rounded-2xl overflow-hidden max-h-[60vh]">
               <img
                 src={previewImage.url}
                 alt="Artwork"

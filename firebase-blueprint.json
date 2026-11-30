@@ -11,6 +11,19 @@
       },
       "required": ["id", "name"]
     },
+    "Subject": {
+      "title": "Subject",
+      "description": "Course / subject taught by teacher",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "name": { "type": "string" },
+        "color": { "type": "string" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "name"]
+    },
     "ClassRoom": {
       "title": "ClassRoom",
       "description": "Classroom entity",
@@ -38,6 +51,11 @@
         "classId": { "type": "string" },
         "isLocked": { "type": "boolean" },
         "lockedStatus": { "type": "string" },
+        "representativeBadges": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "representativeNote": { "type": "string" },
         "avatar": { "type": "string" },
         "notes": { "type": "string" },
         "createdAt": { "type": "number" }
@@ -68,6 +86,8 @@
         "date": { "type": "string" },
         "schoolId": { "type": "string" },
         "classId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
         "studentId": { "type": "string" },
         "status": { "type": "string" },
         "checkInTime": { "type": "string" },
@@ -84,6 +104,8 @@
         "id": { "type": "string" },
         "schoolId": { "type": "string" },
         "classId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
         "title": { "type": "string" },
         "description": { "type": "string" },
         "maxScore": { "type": "number" },
@@ -108,12 +130,50 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "assignmentId", "studentId", "score", "status", "updatedAt"]
+    },
+    "ExamRecord": {
+      "title": "ExamRecord",
+      "description": "Midterm, final, and affective scores per student, classroom, and subject",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "studentId": { "type": "string" },
+        "classId": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "midtermScore": { "type": "number" },
+        "finalScore": { "type": "number" },
+        "affectiveScore": { "type": "number" },
+        "note": { "type": "string" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "studentId", "classId", "schoolId"]
+    },
+    "ExamConfigRecord": {
+      "title": "ExamConfigRecord",
+      "description": "Max score criteria for midterm, final, and affective scores per classroom and subject",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "classId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "midtermMax": { "type": "number" },
+        "finalMax": { "type": "number" },
+        "affectiveMax": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["id", "classId", "midtermMax", "finalMax", "affectiveMax"]
     }
   },
   "firestore": {
     "/schools/{schoolId}": {
       "schema": "School",
       "description": "Schools directory"
+    },
+    "/subjects/{subjectId}": {
+      "schema": "Subject",
+      "description": "Subjects taught by teacher"
     },
     "/classes/{classId}": {
       "schema": "ClassRoom",
@@ -138,6 +198,14 @@
     "/grades/{gradeId}": {
       "schema": "SubmissionGrade",
       "description": "Art scores and grades"
+    },
+    "/exam_records/{recordId}": {
+      "schema": "ExamRecord",
+      "description": "Midterm, final, and affective scores"
+    },
+    "/exam_configs/{configId}": {
+      "schema": "ExamConfigRecord",
+      "description": "Per-class and per-subject score criteria synced in real time"
     }
   }
 }

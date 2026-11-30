@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Student, AttendanceStatusConfig } from '../types';
@@ -8,19 +8,8 @@ import {
   Download,
   X,
   ExternalLink,
-  FileText,
-  CheckCircle2,
-  AlertCircle,
-  Maximize2,
-  Minimize2,
-  Sparkles,
-  School,
-  Calendar,
-  Layers,
-  FileSpreadsheet
+  AlertCircle
 } from 'lucide-react';
-import html2canvas from 'html2canvas-pro';
-import jsPDF from 'jspdf';
 import { exportElementToPdf } from '../utils/pdfExport';
 
 interface StudentReportItem {
@@ -74,16 +63,17 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
   const [showAbsentDatesColumn, setShowAbsentDatesColumn] = useState<boolean>(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [printStatusNotice, setPrintStatusNotice] = useState<string | null>(null);
-  const [customAcademicYear, setCustomAcademicYear] = useState('ปีการศึกษา 2568');
-  const [principalName, setPrincipalName] = useState('ผู้อำนวยการสถานศึกษา');
+  const [customAcademicYear] = useState(() => `ปีการศึกษา ${new Date().getFullYear() + 543}`);
+  const [principalName] = useState('ผู้อำนวยการสถานศึกษา');
 
   const printAreaRef = useRef<HTMLDivElement>(null);
 
-  // Generate Standalone HTML for New Tab Printing (Completely bypasses iframe sandbox)
+  const summaryLabelColSpan = 3 + (showAbsentDatesColumn ? 1 : 0) + (showAttendedDatesColumn ? 1 : 0);
+
   const generateCleanHtml = () => {
     const isLand = orientation === 'landscape';
     const statusHeaders = statuses.map(s => `<th style="border:1px solid #4b5563;padding:5px 3px;background:#064e3b;color:#ffffff;text-align:center;font-size:10px;">${s.code}</th>`).join('');
-    
+
     const rows = studentReportData.map((d, idx) => {
       const bg = idx % 2 === 0 ? '#ffffff' : '#f9fafb';
       const statusCells = statuses.map(s => {
@@ -91,12 +81,12 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
         return `<td style="border:1px solid #6b7280;padding:5px 3px;text-align:center;font-size:10.5px;font-weight:${val > 0 ? '700' : '400'};color:${val > 0 ? '#111827' : '#9ca3af'};">${val}</td>`;
       }).join('');
 
-      const attendedDatesCell = showAttendedDatesColumn
-        ? `<td style="border:1px solid #6b7280;padding:4px 5px;text-align:left;font-size:9.5px;color:#064e3b;">${(d.attendedDatesFormatted || []).join(', ') || '-'}</td>`
-        : '';
-
       const absentDatesCell = showAbsentDatesColumn
         ? `<td style="border:1px solid #6b7280;padding:4px 5px;text-align:left;font-size:9.5px;color:#9f1239;">${(d.absentDatesFormatted || []).join(', ') || 'มาครบทุกวัน'}</td>`
+        : '';
+
+      const attendedDatesCell = showAttendedDatesColumn
+        ? `<td style="border:1px solid #6b7280;padding:4px 5px;text-align:left;font-size:9.5px;color:#064e3b;">${(d.attendedDatesFormatted || []).join(', ') || '-'}</td>`
         : '';
 
       const scoreCell = showScoreColumn
@@ -211,6 +201,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
               <th style="width:32px;">เลขที่</th>
               <th style="width:55px;">รหัส</th>
               <th>ชื่อ - นามสกุล</th>
+              ${showAbsentDatesColumn ? '<th style="text-align:left;background:#881337;color:#ffe4e6;">เฉพาะวันที่ไม่มาเรียน</th>' : ''}
               ${showAttendedDatesColumn ? '<th style="text-align:left;">วันที่เข้าเรียน (วัน/ด./ป.)</th>' : ''}
               ${statusHeaders}
               <th style="width:48px;">% มา</th>
@@ -221,7 +212,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
           <tbody>
             ${rows}
             <tr style="background:#e5e7eb;font-weight:bold;">
-              <td colspan="${showAttendedDatesColumn ? 4 : 3}" style="border:1px solid #6b7280;padding:5px 6px;text-align:right;font-size:11px;font-weight:800;">
+              <td colspan="${summaryLabelColSpan}" style="border:1px solid #6b7280;padding:5px 6px;text-align:right;font-size:11px;font-weight:800;">
                 รวมจำนวนครั้งทั้งห้อง:
               </td>
               ${statusTotalsCells}
@@ -257,7 +248,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
     `;
   };
 
-  // Method 1: Export to PDF via exportElementToPdf (Guaranteed high fidelity, no oklch crash)
   const handleExportPdf = async () => {
     const element = printAreaRef.current;
     if (!element) return;
@@ -286,7 +276,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
     }
   };
 
-  // Method 2: Open in New Tab with self-executing window.print() (Bypasses iframe sandbox)
   const handleOpenNewTabPrint = () => {
     try {
       const htmlContent = generateCleanHtml();
@@ -305,7 +294,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
     }
   };
 
-  // Method 3: Direct window.print() with try/catch guard
   const handleDirectPrint = () => {
     try {
       window.focus();
@@ -313,7 +301,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
     } catch (e) {
       console.warn('window.print() blocked or failed inside sandbox:', e);
       setPrintStatusNotice('ระบบพบว่ากำลังใช้งานในกล่องพรีวิว กรุณากด "เปิดในแท็บใหม่เพื่อพิมพ์" หรือ "ดาวน์โหลด PDF"');
-      // Fallback to new tab print
       handleOpenNewTabPrint();
     }
   };
@@ -323,40 +310,40 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
   return createPortal(
     <AnimatePresence>
       <div
-        className="fixed inset-0 z-[10000] flex items-center justify-center p-2 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto"
+        className="fixed inset-0 z-[10000] flex items-center justify-center p-2 sm:p-4 bg-slate-900/55 backdrop-blur-sm overflow-y-auto"
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
       >
         <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 15 }}
+          initial={{ opacity: 0, scale: 0.96, y: 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 15 }}
+          exit={{ opacity: 0, scale: 0.96, y: 12 }}
           transition={{ duration: 0.2 }}
-          className="bg-[#041c14] border-2 border-[#d4af37]/45 rounded-3xl w-full max-w-6xl shadow-[0_30px_90px_rgba(0,0,0,0.95)] text-[#fcfbf7] max-h-[94vh] flex flex-col relative my-auto overflow-hidden"
+          className="bg-white border border-[#dec98b] rounded-3xl w-full max-w-6xl shadow-[0_24px_70px_rgba(15,41,30,0.22)] text-[#14201b] max-h-[94vh] flex flex-col relative my-auto overflow-hidden"
         >
           {/* Top Header */}
-          <div className="p-4 sm:p-5 border-b border-[#d4af37]/25 bg-gradient-to-r from-[#03150e] via-[#05291b] to-[#03150e] flex items-center justify-between shrink-0">
+          <div className="p-4 sm:p-5 border-b border-[#e8e2d2] bg-white flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
-              <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#d4af37]/25 to-[#10b981]/20 border border-[#d4af37]/40 flex items-center justify-center text-[#d4af37] shadow-inner shrink-0">
-                <Printer className="w-6 h-6 text-[#f3d375]" />
+              <div className="w-11 h-11 rounded-2xl bg-[#faf5e6] border border-[#dec98b] flex items-center justify-center text-[#9a7418] shrink-0">
+                <Printer className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-black text-base sm:text-lg text-white flex items-center gap-2">
+                <h3 className="font-extrabold text-base sm:text-lg text-[#0f291e] flex items-center gap-2 flex-wrap">
                   <span>ตัวอย่างก่อนพิมพ์ A4 & ส่งออก PDF</span>
-                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-[#d4af37]/20 border border-[#d4af37]/40 text-[#f3d375] font-bold">
+                  <span className="text-[11px] px-2.5 py-0.5 rounded-md bg-[#faf5e6] border border-[#dec98b] text-[#8f6d18] font-bold">
                     รายงานทุกสถานะ
                   </span>
                 </h3>
-                <p className="text-xs text-[#d4af37]/80 mt-0.5">
-                  โรงเรียน: <strong className="text-white">{schoolName}</strong> | ห้องเรียน: <strong className="text-white">{className}</strong> | ช่วงเวลา: {startDate} ถึง {endDate}
+                <p className="text-xs text-[#5c6860] mt-0.5">
+                  โรงเรียน: <strong className="text-[#0f291e]">{schoolName}</strong> | ห้องเรียน: <strong className="text-[#065f46]">{className}</strong> | ช่วงเวลา: {startDate} ถึง {endDate}
                 </p>
               </div>
             </div>
 
             <button
               onClick={onClose}
-              className="p-2 rounded-xl text-gray-400 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
+              className="p-2 rounded-xl text-[#5c6860] hover:text-[#0f291e] hover:bg-[#faf9f5] transition-all cursor-pointer"
               title="ปิดหน้าต่าง"
             >
               <X className="w-5 h-5" />
@@ -364,14 +351,13 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
           </div>
 
           {/* Action Toolbar */}
-          <div className="p-3 sm:p-4 bg-[#02130c] border-b border-[#d4af37]/20 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            {/* Quick Action Buttons */}
+          <div className="p-3 sm:p-4 bg-[#faf9f5] border-b border-[#e8e2d2] flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div className="flex items-center flex-wrap gap-2">
               <button
                 type="button"
                 onClick={handleExportPdf}
                 disabled={isExportingPdf}
-                className="px-4 py-2 bg-gradient-to-r from-[#d4af37] via-[#f3d375] to-[#c5a059] text-[#02130c] text-xs font-black rounded-xl shadow-lg shadow-[#d4af37]/20 hover:brightness-110 transition-all flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
+                className="luxury-btn-gold px-4 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-2 cursor-pointer active:scale-95 disabled:opacity-50"
               >
                 <Download className="w-4 h-4" />
                 <span>{isExportingPdf ? 'กำลังสร้างไฟล์ PDF...' : 'ดาวน์โหลด PDF (.pdf)'}</span>
@@ -380,7 +366,7 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
               <button
                 type="button"
                 onClick={handleOpenNewTabPrint}
-                className="px-3.5 py-2 bg-gradient-to-r from-[#10b981] via-[#059669] to-[#047857] text-white text-xs font-bold rounded-xl shadow-md hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="luxury-btn-emerald px-3.5 py-2 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="เปิดในแท็บใหม่เพื่อพิมพ์โดยตรง (แก้ปัญหาถ้าถูกบล็อกในกล่องพรีวิว)"
               >
                 <ExternalLink className="w-3.5 h-3.5 text-[#f3d375]" />
@@ -390,25 +376,23 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
               <button
                 type="button"
                 onClick={handleDirectPrint}
-                className="px-3.5 py-2 bg-white/10 hover:bg-white/15 text-white border border-white/20 text-xs font-bold rounded-xl shadow transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                className="px-3.5 py-2 bg-white hover:bg-[#f5f2ea] text-[#0f291e] border border-[#dfd7c2] text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                 title="สั่งพิมพ์หน้าต่างนี้"
               >
-                <Printer className="w-3.5 h-3.5 text-emerald-400" />
+                <Printer className="w-3.5 h-3.5 text-[#059669]" />
                 <span>พิมพ์ด่วน (Print)</span>
               </button>
             </div>
 
-            {/* Layout Options */}
-            <div className="flex items-center flex-wrap gap-2 text-xs">
-              {/* Orientation toggle */}
-              <div className="flex items-center p-0.5 bg-black/40 border border-[#d4af37]/30 rounded-xl">
+            <div className="flex items-center flex-wrap gap-2.5 text-xs">
+              <div className="flex items-center p-0.5 bg-white border border-[#dfd7c2] rounded-xl">
                 <button
                   type="button"
                   onClick={() => setOrientation('landscape')}
                   className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     orientation === 'landscape'
-                      ? 'bg-[#d4af37] text-[#02130c] shadow'
-                      : 'text-gray-400 hover:text-white'
+                      ? 'bg-[#064e3b] text-white shadow-xs'
+                      : 'text-[#5c6860] hover:text-[#0f291e]'
                   }`}
                 >
                   แนวนอน (Landscape)
@@ -418,59 +402,56 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                   onClick={() => setOrientation('portrait')}
                   className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     orientation === 'portrait'
-                      ? 'bg-[#d4af37] text-[#02130c] shadow'
-                      : 'text-gray-400 hover:text-white'
+                      ? 'bg-[#064e3b] text-white shadow-xs'
+                      : 'text-[#5c6860] hover:text-[#0f291e]'
                   }`}
                 >
                   แนวตั้ง (Portrait)
                 </button>
               </div>
 
-              {/* Toggle Absent Dates column */}
-              <label className="flex items-center gap-1.5 text-xs text-rose-300 cursor-pointer select-none">
+              <label className="flex items-center gap-1.5 text-xs text-rose-700 font-semibold cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={showAbsentDatesColumn}
                   onChange={(e) => setShowAbsentDatesColumn(e.target.checked)}
-                  className="rounded accent-rose-500"
+                  className="rounded accent-rose-600"
                 />
                 <span>เฉพาะวันที่ไม่มาเรียน</span>
               </label>
 
-              {/* Toggle Attended Dates column */}
-              <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none">
+              <label className="flex items-center gap-1.5 text-xs text-[#3f4d45] font-semibold cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={showAttendedDatesColumn}
                   onChange={(e) => setShowAttendedDatesColumn(e.target.checked)}
-                  className="rounded accent-[#d4af37]"
+                  className="rounded accent-[#065f46]"
                 />
                 <span>แสดงวันที่เข้าเรียน (15/ก.ย./69)</span>
               </label>
 
-              {/* Toggle Score column */}
-              <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer select-none">
+              <label className="flex items-center gap-1.5 text-xs text-[#3f4d45] font-semibold cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={showScoreColumn}
                   onChange={(e) => setShowScoreColumn(e.target.checked)}
-                  className="rounded accent-[#d4af37]"
+                  className="rounded accent-[#065f46]"
                 />
                 <span>รวมคอลัมน์คะแนน</span>
               </label>
             </div>
           </div>
 
-          {/* Status / Error notification notice banner */}
+          {/* Status notice banner */}
           {printStatusNotice && (
-            <div className="px-4 py-2 bg-gradient-to-r from-[#d4af37]/20 to-[#10b981]/20 border-b border-[#d4af37]/30 text-xs text-[#fcfbf7] flex items-center justify-between gap-2 shrink-0 animate-in fade-in">
+            <div className="px-4 py-2 bg-[#faf5e6] border-b border-[#dec98b] text-xs text-[#0f291e] flex items-center justify-between gap-2 shrink-0">
               <span className="flex items-center gap-1.5 font-medium">
-                <AlertCircle className="w-3.5 h-3.5 text-[#f3d375] shrink-0" />
+                <AlertCircle className="w-3.5 h-3.5 text-[#9a7418] shrink-0" />
                 {printStatusNotice}
               </span>
               <button
                 onClick={() => setPrintStatusNotice(null)}
-                className="text-gray-400 hover:text-white text-xs underline cursor-pointer"
+                className="text-[#5c6860] hover:text-[#0f291e] text-xs underline cursor-pointer"
               >
                 ปิด
               </button>
@@ -478,11 +459,10 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
           )}
 
           {/* Paper Preview Scroll Area */}
-          <div className="p-4 sm:p-6 overflow-y-auto overflow-x-auto flex-1 bg-[#020e08]/90 flex justify-center">
-            {/* The Actual A4 Paper Visual Container */}
+          <div className="p-4 sm:p-6 overflow-y-auto overflow-x-auto flex-1 bg-[#f1efe9] flex justify-center">
             <div
               ref={printAreaRef}
-              className={`a4-container bg-white text-gray-900 rounded-lg shadow-2xl p-6 sm:p-8 transition-all font-sans my-auto ${
+              className={`a4-container bg-white text-gray-900 rounded-lg shadow-lg border border-gray-200 p-6 sm:p-8 transition-all font-sans my-auto ${
                 orientation === 'landscape'
                   ? 'w-full max-w-[1050px] min-w-[850px]'
                   : 'w-full max-w-[800px] min-w-[650px]'
@@ -492,7 +472,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                 backgroundColor: '#ffffff'
               }}
             >
-              {/* Document Header */}
               <div className="doc-header text-center pb-4 border-b-2 border-gray-800">
                 <h2 className="text-lg sm:text-xl font-black text-gray-900 leading-tight">
                   {reportTitle}
@@ -505,17 +484,16 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                 </p>
               </div>
 
-              {/* Main Attendance Summary Table (Only Table) */}
               <div className="mt-3 overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
+                <table className="w-full text-left text-xs border-collapse tabular-nums">
                   <thead>
                     <tr className="bg-emerald-950 text-white font-bold">
                       <th className="py-2 px-1.5 border border-emerald-900 text-center w-8">เลขที่</th>
                       <th className="py-2 px-2 border border-emerald-900 text-center w-14">รหัส</th>
                       <th className="py-2 px-2.5 border border-emerald-900 min-w-[130px]">ชื่อ - นามสกุล</th>
-                      
+
                       {showAbsentDatesColumn && (
-                        <th className="py-2 px-2 border border-emerald-900 text-left min-w-[140px] bg-rose-950 text-rose-200">
+                        <th className="py-2 px-2 border border-emerald-900 text-left min-w-[140px] bg-rose-950 text-rose-100">
                           เฉพาะวันที่ไม่มาเรียน
                         </th>
                       )}
@@ -526,7 +504,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                         </th>
                       )}
 
-                      {/* Dynamic status columns */}
                       {statuses.map(st => (
                         <th
                           key={st.id}
@@ -557,7 +534,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                           {d.student.name}
                         </td>
 
-                        {/* Absent Dates Column */}
                         {showAbsentDatesColumn && (
                           <td className="py-1.5 px-2 border border-gray-300 text-left text-[10px]">
                             {(d.absentDatesFormatted && d.absentDatesFormatted.length > 0) ? (
@@ -578,7 +554,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                           </td>
                         )}
 
-                        {/* Attended Dates Column formatted as Thai slash (e.g. 15/ก.ย./69) */}
                         {showAttendedDatesColumn && (
                           <td className="py-1.5 px-2 border border-gray-300 text-left text-[10px]">
                             {(d.attendedDatesFormatted && d.attendedDatesFormatted.length > 0) ? (
@@ -599,7 +574,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                           </td>
                         )}
 
-                        {/* Counts for each status */}
                         {statuses.map(st => {
                           const count = d.countsByStatus[st.code] || 0;
                           return (
@@ -636,9 +610,8 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                       </tr>
                     ))}
 
-                    {/* Total Row */}
                     <tr className="total-row bg-gray-100 font-bold border-t-2 border-gray-800">
-                      <td colSpan={showAttendedDatesColumn ? 4 : 3} className="py-2 px-3 border border-gray-300 text-right text-[11px] font-black">
+                      <td colSpan={summaryLabelColSpan} className="py-2 px-3 border border-gray-300 text-right text-[11px] font-black">
                         รวมจำนวนครั้งทั้งห้อง:
                       </td>
                       {statuses.map(st => (
@@ -656,7 +629,6 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                 </table>
               </div>
 
-              {/* Signatures Footer */}
               <div className="signatures-block mt-8 pt-4 grid grid-cols-2 gap-8 text-center text-xs text-gray-700">
                 <div>
                   <div className="sig-bar w-44 border-b border-gray-400 mx-auto mb-2" />
@@ -674,8 +646,8 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
           </div>
 
           {/* Footer controls */}
-          <div className="p-3 sm:p-4 border-t border-[#d4af37]/20 bg-[#02140d] flex items-center justify-between text-xs text-gray-400 shrink-0">
-            <span className="truncate">
+          <div className="p-3 sm:p-4 border-t border-[#e8e2d2] bg-white flex items-center justify-between text-xs text-[#5c6860] shrink-0">
+            <span className="truncate tabular-nums">
               กระดาษ A4 ({orientation === 'landscape' ? 'แนวนอน' : 'แนวตั้ง'}) | มี {studentReportData.length} คน | {statuses.length} สถานะ
             </span>
             <div className="flex items-center gap-2">
@@ -683,14 +655,14 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
                 type="button"
                 onClick={handleExportPdf}
                 disabled={isExportingPdf}
-                className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#d4af37] to-[#e5c158] text-[#02130c] font-black text-xs transition-all cursor-pointer flex items-center gap-1.5"
+                className="luxury-btn-gold px-3.5 py-1.5 rounded-xl font-bold text-xs transition-all cursor-pointer flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" /> บันทึก PDF
               </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold transition-all cursor-pointer"
+                className="px-3.5 py-1.5 rounded-xl bg-[#faf9f5] hover:bg-[#efeadd] text-[#0f291e] border border-[#dfd7c2] font-bold transition-all cursor-pointer"
               >
                 ปิด
               </button>
