@@ -81,6 +81,7 @@ export interface SubmissionGrade {
   studentId: string;
   score: number;
   status: 'submitted' | 'pending' | 'graded' | 'late' | 'missing';
+  isAngelCard?: boolean; // การ์ดนางฟ้า (Rank S) สำหรับผลงานดีที่สุด
   artworkImage?: string; // Base64 data URL or photo URL
   feedback?: string;
   submittedAt?: string;

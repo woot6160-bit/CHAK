@@ -32,6 +32,7 @@ import { playSuccessChime, triggerSaveConfetti } from '../utils/soundEffects';
 import * as XLSX from 'xlsx';
 import { exportElementToPdf } from '../utils/pdfExport';
 import { ScoreInput } from './ScoreInput';
+import { CompactLetterRankBadge } from './AssignmentGradeRank';
 
 interface GradeSummaryModalProps {
   isOpen: boolean;
@@ -927,14 +928,24 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                         {row.studentGrades.map((g, idx) => (
                           <div
                             key={g.assignment.id}
-                            className={`flex items-center justify-between p-1.5 rounded-lg text-xs ${
-                              g.isSubmitted ? 'bg-emerald-50 border border-emerald-200' : 'bg-rose-50 border border-rose-200'
+                            className={`flex items-center justify-between p-1.5 rounded-lg text-xs border ${
+                              g.grade?.isAngelCard
+                                ? 'bg-gradient-to-r from-[#fffbeb] to-[#fdf2f8] border-[#e2c265]'
+                                : g.isSubmitted
+                                  ? 'bg-emerald-50 border-emerald-200'
+                                  : 'bg-rose-50 border-rose-200'
                             }`}
                           >
-                            <span className="truncate max-w-[150px] text-[#1f2937]">
+                            <span className="truncate max-w-[140px] text-[#1f2937]">
                               {idx + 1}. {g.assignment.title}
                             </span>
                             <div className="flex items-center gap-1.5 shrink-0">
+                              <CompactLetterRankBadge
+                                score={g.score}
+                                maxScore={g.assignment.maxScore}
+                                status={g.status}
+                                isAngelCard={g.grade?.isAngelCard}
+                              />
                               {g.isSubmitted ? (
                                 <>
                                   <span className="font-bold text-emerald-700 tabular-nums">{g.score}/{g.assignment.maxScore}</span>
@@ -1070,6 +1081,12 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                                 <span className="font-bold text-emerald-700 tabular-nums">
                                   {g.score}
                                 </span>
+                                <CompactLetterRankBadge
+                                  score={g.score}
+                                  maxScore={g.assignment.maxScore}
+                                  status={g.status}
+                                  isAngelCard={g.grade?.isAngelCard}
+                                />
                                 {g.grade?.artworkImage && (
                                   <button
                                     type="button"

@@ -127,6 +127,7 @@
         "feedback": { "type": "string" },
         "submittedAt": { "type": "string" },
         "status": { "type": "string" },
+        "isAngelCard": { "type": "boolean" },
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "assignmentId", "studentId", "score", "status", "updatedAt"]

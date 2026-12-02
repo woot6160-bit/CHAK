@@ -6,6 +6,10 @@ import { GradeSummaryModal } from './GradeSummaryModal';
 import { ScoreInput } from './ScoreInput';
 import { StudentMascotBadges } from './StudentMascotBadges';
 import { SubmissionStatusPicker } from './SubmissionStatusPicker';
+import {
+  AssignmentGradeRankControls,
+  computeAssignmentLetterRank
+} from './AssignmentGradeRank';
 import { getStudentBadges } from '../data/studentBadges';
 import * as XLSX from 'xlsx';
 import {
@@ -50,6 +54,7 @@ export const AssignmentsTab: React.FC = () => {
 
   const [activeAssignmentId, setActiveAssignmentId] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
+  const [rankFilter, setRankFilter] = useState<'all' | 'S' | 'A' | 'B' | 'C' | 'D' | 'F'>('all');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showGradeSummaryModal, setShowGradeSummaryModal] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<ArtAssignment | null>(null);
@@ -91,24 +96,6 @@ export const AssignmentsTab: React.FC = () => {
       .sort((a, b) => (parseInt(a.studentNumber) || 0) - (parseInt(b.studentNumber) || 0));
   }, [students, selectedClassId]);
 
-  // Search-filtered students for quick score & assignment entry
-  const filteredStudents = useMemo(() => {
-    const query = searchTerm.trim().toLowerCase();
-    if (!query) return classStudents;
-    return classStudents.filter(s => {
-      const badgeLabels = getStudentBadges(s.representativeBadges)
-        .map(b => `${b.label} ${b.shortLabel}`.toLowerCase())
-        .join(' ');
-      return (
-        s.name.toLowerCase().includes(query) ||
-        String(s.studentNumber).toLowerCase().includes(query) ||
-        (s.studentCode && s.studentCode.toLowerCase().includes(query)) ||
-        badgeLabels.includes(query) ||
-        (s.representativeNote && s.representativeNote.toLowerCase().includes(query))
-      );
-    });
-  }, [classStudents, searchTerm]);
-
   // Grades map for active assignment
   const assignmentGradesMap = useMemo(() => {
     const map = new Map<string, SubmissionGrade>();
@@ -118,6 +105,65 @@ export const AssignmentsTab: React.FC = () => {
       .forEach(g => map.set(g.studentId, g));
     return map;
   }, [grades, activeAssignmentId]);
+
+  // Game-style English rank distribution for active assignment
+  const rankCounts = useMemo(() => {
+    const counts = { S: 0, A: 0, B: 0, C: 0, D: 0, F: 0 };
+    if (!activeAssignment) return counts;
+    classStudents.forEach(student => {
+      const g = assignmentGradesMap.get(student.id);
+      const r = computeAssignmentLetterRank({
+        score: g?.score,
+        maxScore: activeAssignment.maxScore,
+        status: g?.status,
+        isAngelCard: g?.isAngelCard
+      });
+      if (r === 'S') counts.S++;
+      else if (r === 'A') counts.A++;
+      else if (r === 'B+' || r === 'B') counts.B++;
+      else if (r === 'C+' || r === 'C') counts.C++;
+      else if (r === 'D+' || r === 'D') counts.D++;
+      else counts.F++;
+    });
+    return counts;
+  }, [classStudents, assignmentGradesMap, activeAssignment]);
+
+  // Search & rank filtered students for quick score & assignment entry
+  const filteredStudents = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    return classStudents.filter(s => {
+      if (query) {
+        const badgeLabels = getStudentBadges(s.representativeBadges)
+          .map(b => `${b.label} ${b.shortLabel}`.toLowerCase())
+          .join(' ');
+        const matchQuery =
+          s.name.toLowerCase().includes(query) ||
+          String(s.studentNumber).toLowerCase().includes(query) ||
+          (s.studentCode && s.studentCode.toLowerCase().includes(query)) ||
+          badgeLabels.includes(query) ||
+          (s.representativeNote && s.representativeNote.toLowerCase().includes(query));
+        if (!matchQuery) return false;
+      }
+
+      if (rankFilter !== 'all' && activeAssignment) {
+        const g = assignmentGradesMap.get(s.id);
+        const r = computeAssignmentLetterRank({
+          score: g?.score,
+          maxScore: activeAssignment.maxScore,
+          status: g?.status,
+          isAngelCard: g?.isAngelCard
+        });
+        if (rankFilter === 'S' && r !== 'S') return false;
+        if (rankFilter === 'A' && r !== 'A') return false;
+        if (rankFilter === 'B' && r !== 'B+' && r !== 'B') return false;
+        if (rankFilter === 'C' && r !== 'C+' && r !== 'C') return false;
+        if (rankFilter === 'D' && r !== 'D+' && r !== 'D') return false;
+        if (rankFilter === 'F' && r !== 'F') return false;
+      }
+
+      return true;
+    });
+  }, [classStudents, searchTerm, rankFilter, activeAssignment, assignmentGradesMap]);
 
   // Handle Create / Edit Assignment
   const handleSaveAssignment = async (e: React.FormEvent) => {
@@ -176,6 +222,13 @@ export const AssignmentsTab: React.FC = () => {
         status === 'late' ? 'ส่งช้า' :
         status === 'missing' ? 'ไม่ส่ง' : 'ยังไม่ส่ง';
 
+      const letterRank = computeAssignmentLetterRank({
+        score,
+        maxScore: activeAssignment.maxScore,
+        status,
+        isAngelCard: grade?.isAngelCard
+      });
+
       return {
         'เลขที่': student.studentNumber,
         'รหัสประจำตัว': student.studentCode || '-',
@@ -186,6 +239,7 @@ export const AssignmentsTab: React.FC = () => {
         'สถานะการส่ง': statusThai,
         'คะแนนที่ได้': score,
         'คะแนนเต็ม': activeAssignment.maxScore,
+        'เกรด (S/A-F)': letterRank === 'S' ? 'S (การ์ดนางฟ้า)' : letterRank,
         'ร้อยละ (%)': activeAssignment.maxScore > 0 ? `${((score / activeAssignment.maxScore) * 100).toFixed(1)}%` : '0%',
         'ข้อเสนอแนะ': grade?.feedback || '-'
       };
@@ -205,15 +259,46 @@ export const AssignmentsTab: React.FC = () => {
   const handleScoreChange = async (studentId: string, newScore: number, notify = false) => {
     if (!activeAssignment) return;
     const currentGrade = assignmentGradesMap.get(studentId);
+    const clampedScore = Math.min(Math.max(0, newScore), activeAssignment.maxScore);
     await saveGrade({
       assignmentId: activeAssignment.id,
       studentId,
-      score: Math.min(Math.max(0, newScore), activeAssignment.maxScore),
-      status: 'graded',
+      score: clampedScore,
+      status: clampedScore > 0 ? 'graded' : (currentGrade?.status || 'pending'),
+      isAngelCard: currentGrade?.isAngelCard,
       artworkImage: currentGrade?.artworkImage,
       feedback: currentGrade?.feedback,
       submittedAt: currentGrade?.submittedAt || new Date().toISOString()
     }, !notify);
+  };
+
+  // Toggle Rank S (การ์ดนางฟ้า) for the best standout artwork
+  const handleToggleAngelCard = async (studentId: string, studentName: string) => {
+    if (!activeAssignment) return;
+    const currentGrade = assignmentGradesMap.get(studentId);
+    const nextAngel = !currentGrade?.isAngelCard;
+    const currentStatus = currentGrade?.status || 'pending';
+    const nextStatus: SubmissionGrade['status'] =
+      nextAngel && (currentStatus === 'pending' || currentStatus === 'missing')
+        ? 'graded'
+        : currentStatus;
+
+    await saveGrade({
+      assignmentId: activeAssignment.id,
+      studentId,
+      score: currentGrade?.score || 0,
+      status: nextStatus,
+      isAngelCard: nextAngel,
+      artworkImage: currentGrade?.artworkImage,
+      feedback: currentGrade?.feedback,
+      submittedAt: currentGrade?.submittedAt || new Date().toISOString()
+    }, true);
+
+    if (nextAngel) {
+      addNotification('มอบการ์ดนางฟ้า (Rank S)', `มอบการ์ดนางฟ้าให้ ${studentName} เรียบร้อยแล้ว`, 'success');
+    } else {
+      addNotification('ยกเลิกการ์ดนางฟ้า', `ปรับระดับเกรดของ ${studentName} กลับเป็นคำนวณจากคะแนนแล้ว`, 'info');
+    }
   };
 
   // Status submission toggle
@@ -225,6 +310,7 @@ export const AssignmentsTab: React.FC = () => {
       studentId,
       score: currentGrade?.score || 0,
       status,
+      isAngelCard: status === 'missing' ? false : currentGrade?.isAngelCard,
       artworkImage: currentGrade?.artworkImage,
       feedback: currentGrade?.feedback,
       submittedAt: currentGrade?.submittedAt || new Date().toISOString()
@@ -245,6 +331,7 @@ export const AssignmentsTab: React.FC = () => {
         studentId,
         score: currentGrade?.score || 0,
         status: currentGrade?.status === 'graded' ? 'graded' : 'submitted',
+        isAngelCard: currentGrade?.isAngelCard,
         artworkImage: base64Url,
         feedback: currentGrade?.feedback,
         submittedAt: currentGrade?.submittedAt || new Date().toISOString()
@@ -425,8 +512,8 @@ export const AssignmentsTab: React.FC = () => {
               )}
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-[#5c6860] tabular-nums">
-              {searchTerm.trim() ? (
+            <div className="flex items-center flex-wrap gap-1.5 text-xs text-[#5c6860] tabular-nums">
+              {searchTerm.trim() || rankFilter !== 'all' ? (
                 <span className="px-2.5 py-1 rounded-xl bg-[#faf5e6] border border-[#e6d7ad] text-[#8f6d18] font-semibold">
                   พบ {filteredStudents.length} จาก {classStudents.length} คน
                 </span>
@@ -438,6 +525,82 @@ export const AssignmentsTab: React.FC = () => {
             </div>
           </div>
 
+          {/* Game-Style English Rank Counter & Filter Bar (S การ์ดนางฟ้า & A–F) */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] tabular-nums">
+            <span className="text-[#6b7770] font-semibold mr-1">ระดับเกรด:</span>
+            {([
+              {
+                key: 'S' as const,
+                label: 'S การ์ดนางฟ้า',
+                count: rankCounts.S,
+                activeCls: 'bg-gradient-to-r from-[#fffbeb] via-[#fef08a] to-[#fce7f3] border-[#d4af37] text-[#92400e] ring-2 ring-[#d4af37]/30',
+                idleCls: 'bg-[#fffdf6] border-[#e8d59a] text-[#92400e] hover:bg-[#fef9e7]'
+              },
+              {
+                key: 'A' as const,
+                label: 'A',
+                count: rankCounts.A,
+                activeCls: 'bg-[#065f46] border-[#d4af37] text-[#fef08a] ring-2 ring-emerald-500/25',
+                idleCls: 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+              },
+              {
+                key: 'B' as const,
+                label: 'B+ / B',
+                count: rankCounts.B,
+                activeCls: 'bg-sky-600 border-sky-600 text-white',
+                idleCls: 'bg-sky-50 border-sky-200 text-sky-800 hover:bg-sky-100'
+              },
+              {
+                key: 'C' as const,
+                label: 'C+ / C',
+                count: rankCounts.C,
+                activeCls: 'bg-amber-500 border-amber-500 text-white',
+                idleCls: 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+              },
+              {
+                key: 'D' as const,
+                label: 'D+ / D',
+                count: rankCounts.D,
+                activeCls: 'bg-orange-500 border-orange-500 text-white',
+                idleCls: 'bg-orange-50 border-orange-200 text-orange-800 hover:bg-orange-100'
+              },
+              {
+                key: 'F' as const,
+                label: 'F ไม่ส่ง',
+                count: rankCounts.F,
+                activeCls: 'bg-rose-600 border-rose-600 text-white',
+                idleCls: 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+              }
+            ]).map(item => {
+              const isSelected = rankFilter === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setRankFilter(prev => (prev === item.key ? 'all' : item.key))}
+                  className={`px-2.5 py-1 rounded-xl border font-bold transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 ${
+                    isSelected ? item.activeCls : item.idleCls
+                  }`}
+                  title={isSelected ? 'คลิกเพื่อแสดงทุกระดับเกรด' : `กรองเฉพาะระดับ ${item.label}`}
+                >
+                  <span>{item.label}</span>
+                  <span className="px-1.5 py-0.2 rounded-full bg-black/5 text-[10px] font-black">
+                    {item.count}
+                  </span>
+                </button>
+              );
+            })}
+            {rankFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setRankFilter('all')}
+                className="px-2 py-1 rounded-xl text-[11px] font-bold text-[#7c5d12] hover:underline cursor-pointer"
+              >
+                แสดงทั้งหมด
+              </button>
+            )}
+          </div>
+
           {/* Student Grading List */}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
@@ -446,7 +609,7 @@ export const AssignmentsTab: React.FC = () => {
                   <th className="py-2.5 px-3 rounded-tl-xl">เลขที่</th>
                   <th className="py-2.5 px-3">ชื่อ-นามสกุล</th>
                   <th className="py-2.5 px-3">สถานะส่งงาน</th>
-                  <th className="py-2.5 px-3">คะแนน (เต็ม {activeAssignment.maxScore})</th>
+                  <th className="py-2.5 px-3">คะแนน & เกรด (เต็ม {activeAssignment.maxScore})</th>
                   <th className="py-2.5 px-3 text-center rounded-tr-xl">รูปถ่ายผลงาน</th>
                 </tr>
               </thead>
@@ -455,14 +618,17 @@ export const AssignmentsTab: React.FC = () => {
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-[#6b7770]">
                       <p className="text-sm font-semibold text-[#374151]">
-                        {searchTerm.trim()
-                          ? `ไม่พบรายชื่อนักเรียนที่ตรงกับ "${searchTerm.trim()}"`
+                        {searchTerm.trim() || rankFilter !== 'all'
+                          ? 'ไม่พบรายชื่อนักเรียนที่ตรงกับเงื่อนไขที่เลือก'
                           : 'ยังไม่มีรายชื่อนักเรียนในห้องเรียนนี้'}
                       </p>
-                      {searchTerm.trim() && (
+                      {(searchTerm.trim() || rankFilter !== 'all') && (
                         <button
                           type="button"
-                          onClick={() => setSearchTerm('')}
+                          onClick={() => {
+                            setSearchTerm('');
+                            setRankFilter('all');
+                          }}
                           className="mt-2.5 px-3 py-1 rounded-xl bg-[#faf5e6] hover:bg-[#f2e8cc] border border-[#dec98b] text-[#8f6d18] text-xs font-bold transition-all cursor-pointer"
                         >
                           แสดงรายชื่อทั้งหมด
@@ -475,9 +641,17 @@ export const AssignmentsTab: React.FC = () => {
                   const grade = assignmentGradesMap.get(student.id);
                   const currentScore = grade ? grade.score : undefined;
                   const currentStatus = grade ? grade.status : 'pending';
+                  const isAngel = Boolean(grade?.isAngelCard);
 
                   return (
-                    <tr key={student.id} className="hover:bg-[#faf9f5] transition-colors">
+                    <tr
+                      key={student.id}
+                      className={`transition-colors ${
+                        isAngel
+                          ? 'bg-gradient-to-r from-[#fffdf4] via-[#fef9e7]/75 to-[#fdf4ff]/55 hover:from-[#fffbeb] hover:to-[#fce7f3]/65'
+                          : 'hover:bg-[#faf9f5]'
+                      }`}
+                    >
                       <td className="py-3 px-3 font-mono font-bold text-[#8f6d18] tabular-nums">{student.studentNumber}</td>
                       <td className="py-3 px-3 font-semibold text-[#111827]">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -497,17 +671,27 @@ export const AssignmentsTab: React.FC = () => {
                         />
                       </td>
                       <td className="py-3 px-3">
-                        <div className="flex items-center gap-1.5">
-                          <ScoreInput
-                            value={currentScore}
-                            min={0}
-                            max={activeAssignment.maxScore}
-                            blankWhenZero={true}
-                            placeholder="-"
-                            onChange={(val) => handleScoreChange(student.id, val, false)}
-                            className="w-20 bg-white border border-[#d9d1be] focus:border-[#b08826] focus:ring-2 focus:ring-[#d4af37]/20 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm text-[#0f291e] font-bold text-center outline-none shadow-xs placeholder:text-[#b4aea0]"
+                        <div className="flex items-center flex-wrap gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <ScoreInput
+                              value={currentScore}
+                              min={0}
+                              max={activeAssignment.maxScore}
+                              blankWhenZero={true}
+                              placeholder="-"
+                              onChange={(val) => handleScoreChange(student.id, val, false)}
+                              className="w-20 bg-white border border-[#d9d1be] focus:border-[#b08826] focus:ring-2 focus:ring-[#d4af37]/20 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm text-[#0f291e] font-bold text-center outline-none shadow-xs placeholder:text-[#b4aea0]"
+                            />
+                            <span className="text-xs text-[#6b7770] tabular-nums">/ {activeAssignment.maxScore}</span>
+                          </div>
+
+                          <AssignmentGradeRankControls
+                            score={currentScore}
+                            maxScore={activeAssignment.maxScore}
+                            status={currentStatus}
+                            isAngelCard={isAngel}
+                            onToggleAngelCard={() => handleToggleAngelCard(student.id, student.name)}
                           />
-                          <span className="text-xs text-[#6b7770] tabular-nums">/ {activeAssignment.maxScore}</span>
                         </div>
                       </td>
                       <td className="py-3 px-3 text-center">
