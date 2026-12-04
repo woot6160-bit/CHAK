@@ -2,9 +2,89 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default fallback deny
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-\\.]+$');
+    }
+
+    function hasValidMapPayload() {
+      return request.resource.data is map && request.resource.data.keys().size() > 0 && request.resource.data.keys().size() <= 30;
+    }
+
+    // Connectivity health-check document (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow write: if false;
+    }
+
+    match /schools/{schoolId} {
+      allow list: if true;
+      allow get, delete: if isValidId(schoolId);
+      allow create, update: if isValidId(schoolId) && hasValidMapPayload();
+    }
+
+    match /subjects/{subjectId} {
+      allow list: if true;
+      allow get, delete: if isValidId(subjectId);
+      allow create, update: if isValidId(subjectId) && hasValidMapPayload();
+    }
+
+    match /classes/{classId} {
+      allow list: if true;
+      allow get, delete: if isValidId(classId);
+      allow create, update: if isValidId(classId) && hasValidMapPayload();
+    }
+
+    match /students/{studentId} {
+      allow list: if true;
+      allow get, delete: if isValidId(studentId);
+      allow create, update: if isValidId(studentId) && hasValidMapPayload();
+    }
+
+    match /statuses/{statusId} {
+      allow list: if true;
+      allow get, delete: if isValidId(statusId);
+      allow create, update: if isValidId(statusId) && hasValidMapPayload();
+    }
+
+    match /attendance/{recordId} {
+      allow list: if true;
+      allow get, delete: if isValidId(recordId);
+      allow create, update: if isValidId(recordId) && hasValidMapPayload();
+    }
+
+    match /assignments/{assignmentId} {
+      allow list: if true;
+      allow get, delete: if isValidId(assignmentId);
+      allow create, update: if isValidId(assignmentId) && hasValidMapPayload();
+    }
+
+    match /grades/{gradeId} {
+      allow list: if true;
+      allow get, delete: if isValidId(gradeId);
+      allow create, update: if isValidId(gradeId) && hasValidMapPayload();
+    }
+
+    match /exam_records/{recordId} {
+      allow list: if true;
+      allow get, delete: if isValidId(recordId);
+      allow create, update: if isValidId(recordId) && hasValidMapPayload();
+    }
+
+    match /exam_configs/{configId} {
+      allow list: if true;
+      allow get, delete: if isValidId(configId);
+      allow create, update: if isValidId(configId) && hasValidMapPayload();
+    }
+
+    match /app_settings/{settingId} {
+      allow list: if true;
+      allow get, delete: if isValidId(settingId);
+      allow create, update: if isValidId(settingId) && hasValidMapPayload();
+    }
+
+    // Default deny for all other paths
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

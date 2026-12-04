@@ -225,7 +225,12 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
   onChange
 }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number; openUpward: boolean }>({
+  const [coords, setCoords] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    openUpward: boolean;
+  }>({
     top: 0,
     left: 0,
     openUpward: false
@@ -239,13 +244,31 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
     const el = triggerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const menuHeight = 275;
+    // Auto-close if trigger scrolled out of viewport
+    if (rect.bottom < 0 || rect.top > window.innerHeight) {
+      setIsOpen(false);
+      return;
+    }
+    const menuHeight = 280;
     const menuWidth = 248;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUpward = spaceBelow < menuHeight && rect.top > menuHeight;
     const left = Math.min(Math.max(12, rect.left), window.innerWidth - menuWidth - 12);
-    const top = openUpward ? rect.top - 8 : rect.bottom + 8;
-    setCoords({ top, left, openUpward });
+    if (openUpward) {
+      setCoords({
+        top: undefined,
+        bottom: Math.max(12, window.innerHeight - rect.top + 8),
+        left,
+        openUpward: true
+      });
+    } else {
+      setCoords({
+        top: rect.bottom + 8,
+        bottom: undefined,
+        left,
+        openUpward: false
+      });
+    }
   };
 
   const toggleOpen = () => {
@@ -257,6 +280,8 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+
+    let rafId: number | null = null;
 
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -274,7 +299,11 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
     };
 
     const handleScrollOrResize = () => {
-      updatePosition();
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        updatePosition();
+      });
     };
 
     document.addEventListener('mousedown', handleClickOutside);
@@ -282,6 +311,7 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
     window.addEventListener('scroll', handleScrollOrResize, true);
     window.addEventListener('resize', handleScrollOrResize);
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('scroll', handleScrollOrResize, true);
@@ -291,12 +321,11 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
 
   return (
     <>
-      <motion.button
+      <button
         ref={triggerRef}
         type="button"
-        whileTap={{ scale: 0.97 }}
         onClick={toggleOpen}
-        className={`inline-flex items-center justify-between gap-2 min-w-[162px] pl-1.5 pr-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer shadow-xs ${current.triggerBg} ${current.triggerBorder} ${current.triggerText} ${
+        className={`inline-flex items-center justify-between gap-2 min-w-[162px] pl-1.5 pr-2.5 py-1.5 rounded-xl border text-xs font-bold transition-all active:scale-[0.97] cursor-pointer shadow-xs ${current.triggerBg} ${current.triggerBorder} ${current.triggerText} ${
           isOpen ? 'ring-2 ring-[#d4af37]/35 border-[#b08826]' : ''
         }`}
         aria-haspopup="listbox"
@@ -311,7 +340,7 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
             isOpen ? 'rotate-180' : ''
           }`}
         />
-      </motion.button>
+      </button>
 
       {typeof document !== 'undefined' &&
         createPortal(
@@ -327,11 +356,11 @@ export const SubmissionStatusPicker: React.FC<SubmissionStatusPickerProps> = ({
                 style={{
                   position: 'fixed',
                   top: coords.top,
+                  bottom: coords.bottom,
                   left: coords.left,
-                  transform: coords.openUpward ? 'translateY(-100%)' : undefined,
                   width: 248
                 }}
-                className="z-[10000] rounded-2xl bg-white/98 backdrop-blur-xl border border-[#dfd5be] shadow-[0_18px_40px_-12px_rgba(15,41,30,0.28)] p-1.5 space-y-1"
+                className="z-[10000] rounded-2xl bg-white border border-[#dfd5be] shadow-[0_18px_40px_-12px_rgba(15,41,30,0.28)] p-1.5 space-y-1"
               >
                 {STATUS_OPTIONS.map((opt) => {
                   const isSelected = opt.value === current.value;

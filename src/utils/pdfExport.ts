@@ -397,17 +397,51 @@ export async function exportElementToPdf(
 }
 
 /**
- * Creates a standalone clean HTML document and opens in a new tab for native printing.
- * Works seamlessly inside sandboxed iframes.
+ * Prints a standalone clean HTML document via a hidden iframe (avoids popup blockers & sandboxed window.open).
  */
 export function printHtmlInNewTab(htmlContent: string): void {
   try {
-    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-    const blobUrl = URL.createObjectURL(blob);
-    const printWin = window.open(blobUrl, '_blank');
-    if (!printWin) {
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.style.visibility = 'hidden';
+    document.body.appendChild(iframe);
+
+    const cleanup = () => {
+      window.setTimeout(() => {
+        if (iframe.parentNode) {
+          iframe.parentNode.removeChild(iframe);
+        }
+      }, 1000);
+    };
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      cleanup();
       window.print();
+      return;
     }
+
+    // Strip auto-print script tags if present so printing is triggered once reliably
+    const sanitizedHtml = htmlContent.replace(/<script[\s\S]*?<\/script>/gi, '');
+    doc.open();
+    doc.write(sanitizedHtml);
+    doc.close();
+
+    window.setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        window.print();
+      } finally {
+        cleanup();
+      }
+    }, 250);
   } catch (e) {
     console.warn('printHtmlInNewTab fallback to window.print():', e);
     window.print();

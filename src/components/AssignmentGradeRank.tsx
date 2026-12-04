@@ -1,6 +1,5 @@
 import React from 'react';
 import { SubmissionGrade } from '../types';
-import { motion } from 'motion/react';
 
 export type LetterGradeRank = 'S' | 'A' | 'B+' | 'B' | 'C+' | 'C' | 'D+' | 'D' | 'F';
 
@@ -179,25 +178,14 @@ export const AssignmentGradeRankControls: React.FC<AssignmentGradeRankControlsPr
     <div className="flex items-center gap-1.5">
       {rank === 'S' ? (
         /* Radiant Collectible Angel Card (Rank S) — click to toggle off */
-        <motion.button
-          key="angel-s"
+        <button
           type="button"
-          initial={{ scale: 0.82, rotate: -4 }}
-          animate={{ scale: 1, rotate: 0 }}
-          whileHover={{ scale: 1.05, y: -1 }}
-          whileTap={{ scale: 0.94 }}
-          transition={{ type: 'spring', stiffness: 420, damping: 20 }}
           onClick={onToggleAngelCard}
           title="การ์ดนางฟ้า (Rank S) — ผลงานยอดเยี่ยมที่สุด! คลิกอีกครั้งเพื่อยกเลิก"
-          className="relative overflow-hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[#d4af37] bg-gradient-to-r from-[#fffbeb] via-[#fef08a] to-[#fce7f3] text-[#7c4d03] shadow-[0_4px_14px_-2px_rgba(212,175,55,0.58)] cursor-pointer select-none group"
+          className="relative overflow-hidden inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-[#d4af37] bg-gradient-to-r from-[#fffbeb] via-[#fef08a] to-[#fce7f3] text-[#7c4d03] shadow-[0_4px_14px_-2px_rgba(212,175,55,0.58)] cursor-pointer select-none group transition-transform duration-150 hover:scale-[1.04] hover:-translate-y-0.5 active:scale-95"
         >
-          {/* Animated heavenly sheen */}
-          <motion.span
-            aria-hidden="true"
-            animate={{ x: ['-120%', '220%'] }}
-            transition={{ duration: 2.8, repeat: Infinity, repeatDelay: 1.4, ease: 'easeInOut' }}
-            className="absolute inset-y-0 w-8 bg-gradient-to-r from-transparent via-white/80 to-transparent skew-x-[-20deg] pointer-events-none"
-          />
+          {/* Pure CSS GPU heavenly sheen */}
+          <span aria-hidden="true" className="angel-card-sheen" />
           <AngelWingsIcon className="w-5 h-3.5 relative z-10 shrink-0" active />
           <span className="relative z-10 font-black text-sm leading-none tracking-tight font-['Cinzel',serif] text-[#92400e]">
             S
@@ -205,17 +193,13 @@ export const AssignmentGradeRankControls: React.FC<AssignmentGradeRankControlsPr
           <span className="relative z-10 text-[10px] font-extrabold text-[#9a3412] whitespace-nowrap">
             การ์ดนางฟ้า
           </span>
-        </motion.button>
+        </button>
       ) : (
         <>
           {/* Game-Tier English Letter Grade Card (A to F) */}
-          <motion.div
-            key={rank}
-            initial={{ scale: 0.88, opacity: 0.7 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ type: 'spring', stiffness: 400, damping: 24 }}
+          <div
             title={`${meta.title} — ${meta.shortDesc}`}
-            className={`relative inline-flex items-center justify-center min-w-[34px] h-7 px-2 rounded-xl border font-black text-xs tracking-wide select-none ${meta.badgeClass}`}
+            className={`relative inline-flex items-center justify-center min-w-[34px] h-7 px-2 rounded-xl border font-black text-xs tracking-wide select-none transition-colors duration-150 ${meta.badgeClass}`}
           >
             {rank === 'A' && (
               <svg
@@ -228,20 +212,18 @@ export const AssignmentGradeRankControls: React.FC<AssignmentGradeRankControlsPr
               </svg>
             )}
             <span className="leading-none">{rank}</span>
-          </motion.div>
+          </div>
 
           {/* One-Click "S การ์ดนางฟ้า" Award Toggle Button */}
-          <motion.button
+          <button
             type="button"
-            whileHover={{ scale: 1.06 }}
-            whileTap={{ scale: 0.92 }}
             onClick={onToggleAngelCard}
             title="มอบการ์ดนางฟ้า (Rank S) สำหรับผลงานดีที่สุด"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-dashed border-[#d9c17a] bg-[#fffdf7] hover:bg-gradient-to-r hover:from-[#fffbeb] hover:to-[#fdf2f8] hover:border-[#c9a227] text-[#9a7418] hover:text-[#92400e] text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-xl border border-dashed border-[#d9c17a] bg-[#fffdf7] hover:bg-gradient-to-r hover:from-[#fffbeb] hover:to-[#fdf2f8] hover:border-[#c9a227] text-[#9a7418] hover:text-[#92400e] text-[10px] font-extrabold transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer shadow-2xs"
           >
             <AngelWingsIcon className="w-4 h-3 shrink-0" />
             <span>S</span>
-          </motion.button>
+          </button>
         </>
       )}
     </div>

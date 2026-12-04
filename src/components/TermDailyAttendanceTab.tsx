@@ -342,13 +342,14 @@ export const TermDailyAttendanceTab: React.FC = () => {
       const midtermScore = exam?.midtermScore || 0;
       const finalScore = exam?.finalScore || 0;
       const affectiveScore = exam?.affectiveScore || 0;
+      const bonusScore = exam?.bonusScore || 0;
 
       // Classwork score scaled to 60 or total
       const classworkScore = totalMaxAssignmentScore > 0
         ? Math.round((earnedAssignmentScore / totalMaxAssignmentScore) * 60)
         : Math.min(60, Math.round(attendancePct * 0.6));
 
-      const examTotalScore = midtermScore + finalScore + affectiveScore;
+      const examTotalScore = midtermScore + finalScore + affectiveScore + bonusScore;
       let total100Score = classworkScore + examTotalScore;
       if (total100Score > 100) total100Score = 100;
 

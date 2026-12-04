@@ -171,13 +171,11 @@ export const StudentMascotBadges: React.FC<StudentMascotBadgesProps> = ({
           : `${badge.label} (${badge.mascotTitle})`;
 
         return (
-          <motion.span
+          <span
             key={badge.id}
-            whileHover={{ y: -1.5, scale: 1.04 }}
-            transition={{ type: 'spring', stiffness: 420, damping: 24 }}
             onClick={onClick}
             title={tooltipText}
-            className={`inline-flex items-center gap-1 rounded-full border font-bold select-none shrink-0 shadow-[0_1px_4px_rgba(20,32,27,0.06)] ${
+            className={`inline-flex items-center gap-1 rounded-full border font-bold select-none shrink-0 shadow-[0_1px_4px_rgba(20,32,27,0.06)] transition-transform duration-150 hover:-translate-y-0.5 hover:scale-[1.04] ${
               onClick ? 'cursor-pointer' : ''
             } ${compact ? 'pl-0.5 pr-1.5 py-0.5 text-[10px]' : 'pl-1 pr-2 py-0.5 text-[10.5px]'}`}
             style={{
@@ -191,7 +189,7 @@ export const StudentMascotBadges: React.FC<StudentMascotBadgesProps> = ({
               className={compact ? 'w-4 h-4 shrink-0 mascot-bob' : 'w-[18px] h-[18px] shrink-0 mascot-bob'}
             />
             <span className="leading-none whitespace-nowrap">{badge.shortLabel}</span>
-          </motion.span>
+          </span>
         );
       })}
       {note && !compact && (

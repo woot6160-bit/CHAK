@@ -54,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
   ];
 
   return (
-    <header className="no-print sticky top-0 z-40 bg-white/95 backdrop-blur-2xl border-b border-[#e6e0d0] shadow-[0_6px_24px_-12px_rgba(20,32,27,0.09)]">
+    <header className="no-print sticky top-0 z-40 bg-white border-b border-[#e6e0d0] shadow-[0_6px_24px_-12px_rgba(20,32,27,0.09)] transform-gpu">
       {/* Flowing Motion Gold & Emerald Accent Bar */}
       <div className="h-[3px] w-full accent-ribbon-flow" />
 
@@ -125,11 +125,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
             <SchoolIcon className="w-3.5 h-3.5 text-[#9a7418] ml-1.5 hidden sm:inline" />
             <select
               value={selectedSchoolId}
-              onChange={(e) => {
-                setSelectedSchoolId(e.target.value);
-                const firstClass = classRooms.find(c => c.schoolId === e.target.value);
-                if (firstClass) setSelectedClassId(firstClass.id);
-              }}
+              onChange={(e) => setSelectedSchoolId(e.target.value)}
               className="bg-white text-xs sm:text-sm text-[#14201b] font-semibold rounded-xl px-2.5 py-1.5 border border-[#e2dccb] focus:border-[#b08826] focus:ring-2 focus:ring-[#d4af37]/20 outline-none cursor-pointer max-w-[140px] sm:max-w-[180px] truncate transition-all shadow-xs"
             >
               {schools.map(s => (

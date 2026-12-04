@@ -21,32 +21,33 @@ export const AtelierMotionBackdrop: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 pointer-events-none overflow-hidden z-0 no-print"
+      className="fixed inset-0 pointer-events-none overflow-hidden z-0 no-print transform-gpu"
+      style={{ contain: 'strict' }}
       aria-hidden="true"
     >
-      {/* Slowly Breathing Champagne & Emerald Ambient Orbs */}
+      {/* Slowly Breathing Champagne & Emerald Ambient Orbs (soft radial gradients without heavy blur repaints) */}
       <motion.div
-        className="absolute -top-36 -right-12 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle_at_center,rgba(212,175,55,0.11)_0%,transparent_66%)] blur-3xl"
+        className="absolute -top-36 -right-12 w-[560px] h-[560px] rounded-full bg-[radial-gradient(circle_at_center,rgba(212,175,55,0.11)_0%,rgba(212,175,55,0.03)_42%,transparent_72%)] will-change-transform"
         animate={
           prefersReducedMotion
             ? undefined
             : {
                 x: [0, -28, 12, 0],
                 y: [0, 22, -10, 0],
-                scale: [1, 1.07, 0.97, 1]
+                scale: [1, 1.06, 0.97, 1]
               }
         }
         transition={{ duration: 18, repeat: Infinity, ease: 'easeInOut' }}
       />
       <motion.div
-        className="absolute -bottom-24 -left-24 w-[620px] h-[620px] rounded-full bg-[radial-gradient(circle_at_center,rgba(6,95,70,0.08)_0%,transparent_66%)] blur-3xl"
+        className="absolute -bottom-24 -left-24 w-[620px] h-[620px] rounded-full bg-[radial-gradient(circle_at_center,rgba(6,95,70,0.08)_0%,rgba(6,95,70,0.02)_45%,transparent_72%)] will-change-transform"
         animate={
           prefersReducedMotion
             ? undefined
             : {
                 x: [0, 32, -12, 0],
                 y: [0, -24, 14, 0],
-                scale: [1, 0.95, 1.06, 1]
+                scale: [1, 0.96, 1.05, 1]
               }
         }
         transition={{ duration: 21, repeat: Infinity, ease: 'easeInOut' }}
@@ -56,7 +57,7 @@ export const AtelierMotionBackdrop: React.FC = () => {
       <motion.svg
         viewBox="0 0 360 360"
         fill="none"
-        className="absolute -top-24 -right-24 w-[360px] h-[360px] opacity-[0.42] hidden sm:block"
+        className="absolute -top-24 -right-24 w-[360px] h-[360px] opacity-[0.42] hidden sm:block will-change-transform"
         animate={prefersReducedMotion ? undefined : { rotate: 360 }}
         transition={{ duration: 72, repeat: Infinity, ease: 'linear' }}
       >
@@ -72,7 +73,7 @@ export const AtelierMotionBackdrop: React.FC = () => {
       <motion.svg
         viewBox="0 0 420 420"
         fill="none"
-        className="absolute -bottom-36 -left-32 w-[420px] h-[420px] opacity-[0.36] hidden md:block"
+        className="absolute -bottom-36 -left-32 w-[420px] h-[420px] opacity-[0.36] hidden md:block will-change-transform"
         animate={prefersReducedMotion ? undefined : { rotate: -360 }}
         transition={{ duration: 90, repeat: Infinity, ease: 'linear' }}
       >
@@ -88,12 +89,12 @@ export const AtelierMotionBackdrop: React.FC = () => {
         <circle cx="210" cy="64" r="3" fill="#047857" fillOpacity="0.5" />
       </motion.svg>
 
-      {/* Sweeping Animated Golden Calligraphy Brushstroke Ribbon (Top Edge) */}
+      {/* Sweeping Golden Calligraphy Brushstroke Ribbon (Top Edge, compositor-only) */}
       <svg
         viewBox="0 0 1440 220"
         fill="none"
         preserveAspectRatio="none"
-        className="absolute top-20 left-0 w-full h-[180px] opacity-65"
+        className="absolute top-20 left-0 w-full h-[180px] opacity-60"
       >
         <defs>
           <linearGradient id="atelierRibbonGold" x1="0%" y1="0%" x2="100%" y2="0%">
@@ -104,38 +105,18 @@ export const AtelierMotionBackdrop: React.FC = () => {
             <stop offset="100%" stopColor="#c9a227" stopOpacity="0" />
           </linearGradient>
         </defs>
-        <motion.path
+        <path
           d="M-40 135 C 240 45, 480 205, 760 112 C 1020 26, 1230 165, 1480 86"
           stroke="url(#atelierRibbonGold)"
           strokeWidth="2"
           strokeLinecap="round"
-          initial={{ pathLength: 0.25, pathOffset: 0, opacity: 0.4 }}
-          animate={
-            prefersReducedMotion
-              ? { pathLength: 1, opacity: 0.6 }
-              : {
-                  pathLength: [0.35, 0.85, 0.35],
-                  pathOffset: [0, 0.15, 0],
-                  opacity: [0.35, 0.75, 0.35]
-                }
-          }
-          transition={{ duration: 14, repeat: Infinity, ease: 'easeInOut' }}
         />
-        <motion.path
+        <path
           d="M-40 165 C 280 95, 520 215, 820 142 C 1090 78, 1260 185, 1480 120"
           stroke="url(#atelierRibbonGold)"
           strokeWidth="1.2"
           strokeDasharray="5 9"
-          initial={{ opacity: 0.3 }}
-          animate={
-            prefersReducedMotion
-              ? { opacity: 0.4 }
-              : {
-                  opacity: [0.22, 0.55, 0.22],
-                  y: [0, -6, 0]
-                }
-          }
-          transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }}
+          opacity="0.45"
         />
       </svg>
 
@@ -146,6 +127,7 @@ export const AtelierMotionBackdrop: React.FC = () => {
             key={mote.id}
             viewBox="0 0 16 16"
             fill="none"
+            className="will-change-transform"
             style={{
               position: 'absolute',
               left: mote.left,

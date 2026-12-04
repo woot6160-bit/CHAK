@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useRef } from 'react';
+import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { useApp } from '../context/AppContext';
@@ -59,6 +59,10 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const printableRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setFilterStatus('all');
+  }, [student?.id]);
 
   const studentRecords = useMemo(() => {
     if (!student) return [];
@@ -229,19 +233,49 @@ export const StudentAttendanceDetailModal: React.FC<StudentAttendanceDetailModal
               <p>ผู้ปกครองนักเรียน</p>
             </div>
           </div>
-          <script>
-            window.onload = function() { setTimeout(function() { window.print(); }, 250); };
-          </script>
         </body>
         </html>
       `;
 
-      const blob = new Blob([cleanHtml], { type: 'text/html;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-      const w = window.open(blobUrl, '_blank');
-      if (!w) {
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.visibility = 'hidden';
+      document.body.appendChild(iframe);
+
+      const cleanup = () => {
+        window.setTimeout(() => {
+          if (iframe.parentNode) {
+            iframe.parentNode.removeChild(iframe);
+          }
+        }, 1000);
+      };
+
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc || !iframe.contentWindow) {
+        cleanup();
         window.print();
+        return;
       }
+
+      doc.open();
+      doc.write(cleanHtml);
+      doc.close();
+
+      window.setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } catch {
+          window.print();
+        } finally {
+          cleanup();
+        }
+      }, 250);
     } catch (e) {
       console.warn('Fallback to direct print:', e);
       window.print();

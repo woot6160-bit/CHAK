@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   useApp,
   DEFAULT_SUBJECT_ID,
@@ -13,7 +13,6 @@ import { AttendanceProgressRing } from './MotionAtelierDecor';
 import { getStudentBadges } from '../data/studentBadges';
 import * as XLSX from 'xlsx';
 import { playCheckTick } from '../utils/soundEffects';
-import { motion } from 'motion/react';
 import {
   Calendar,
   Search,
@@ -61,6 +60,15 @@ export const AttendanceTab: React.FC = () => {
   const [badgePickerStudent, setBadgePickerStudent] = useState<Student | null>(null);
   const [justUpdatedStudentId, setJustUpdatedStudentId] = useState<string | null>(null);
   const [bonusPulseStudentId, setBonusPulseStudentId] = useState<string | null>(null);
+  const justUpdatedTimerRef = useRef<number | null>(null);
+  const bonusPulseTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (justUpdatedTimerRef.current !== null) window.clearTimeout(justUpdatedTimerRef.current);
+      if (bonusPulseTimerRef.current !== null) window.clearTimeout(bonusPulseTimerRef.current);
+    };
+  }, []);
 
   // Current classroom & subject details
   const currentClass = useMemo(() => {
@@ -145,8 +153,10 @@ export const AttendanceTab: React.FC = () => {
     playCheckTick();
     if (delta > 0) {
       setBonusPulseStudentId(student.id);
-      setTimeout(() => {
+      if (bonusPulseTimerRef.current !== null) window.clearTimeout(bonusPulseTimerRef.current);
+      bonusPulseTimerRef.current = window.setTimeout(() => {
         setBonusPulseStudentId(prev => (prev === student.id ? null : prev));
+        bonusPulseTimerRef.current = null;
       }, 450);
     }
 
@@ -197,8 +207,10 @@ export const AttendanceTab: React.FC = () => {
 
     playCheckTick();
     setJustUpdatedStudentId(studentId);
-    setTimeout(() => {
+    if (justUpdatedTimerRef.current !== null) window.clearTimeout(justUpdatedTimerRef.current);
+    justUpdatedTimerRef.current = window.setTimeout(() => {
       setJustUpdatedStudentId(prev => (prev === studentId ? null : prev));
+      justUpdatedTimerRef.current = null;
     }, 900);
 
     const now = new Date();
@@ -400,55 +412,49 @@ export const AttendanceTab: React.FC = () => {
             <span className="text-xs text-[#8f6d18] font-bold mr-1 flex items-center gap-1">
               <Zap className="w-3.5 h-3.5 text-[#b08826]" /> เช็กทั้งห้อง:
             </span>
-            <motion.button
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.96 }}
+            <button
+              type="button"
               onClick={() => handleMarkAll('มา')}
-              className="px-3.5 py-2 bg-gradient-to-r from-[#065f46] to-[#047857] hover:brightness-105 text-white text-xs font-bold rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 bg-gradient-to-r from-[#065f46] to-[#047857] hover:brightness-105 hover:-translate-y-0.5 active:scale-[0.96] text-white text-xs font-bold rounded-xl shadow-sm transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <CheckCircle2 className="w-3.5 h-3.5" /> มาหมด
-            </motion.button>
-            <motion.button
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.96 }}
+            </button>
+            <button
+              type="button"
               onClick={() => handleMarkAll('ขาด')}
-              className="px-3.5 py-2 bg-gradient-to-r from-rose-600 to-rose-700 hover:brightness-105 text-white text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+              className="px-3.5 py-2 bg-gradient-to-r from-rose-600 to-rose-700 hover:brightness-105 hover:-translate-y-0.5 active:scale-[0.96] text-white text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
             >
               ขาดหมด
-            </motion.button>
-            <motion.button
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.96 }}
+            </button>
+            <button
+              type="button"
               onClick={() => handleMarkAll('On Hand')}
-              className="px-3.5 py-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:brightness-105 text-white text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+              className="px-3.5 py-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:brightness-105 hover:-translate-y-0.5 active:scale-[0.96] text-white text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
             >
               On Hand ทั้งหมด
-            </motion.button>
+            </button>
 
             {/* Export Daily Excel Button */}
-            <motion.button
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.96 }}
+            <button
               type="button"
               onClick={handleExportDailyExcel}
-              className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 hover:-translate-y-0.5 active:scale-[0.96] text-emerald-800 border border-emerald-200 text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
               title="ส่งออกผลการเช็กชื่อของวันนี้เป็น Excel"
             >
               <Download className="w-3.5 h-3.5 text-emerald-700" />
               <span>ส่งออก Excel</span>
-            </motion.button>
+            </button>
 
             {/* Manage/Edit Statuses Button */}
-            <motion.button
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.96 }}
+            <button
+              type="button"
               onClick={() => setShowStatusModal(true)}
-              className="px-3.5 py-2 bg-[#faf5e6] hover:bg-[#f3ead2] text-[#7c5d12] border border-[#dec98b] text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer ml-auto sm:ml-0"
+              className="px-3.5 py-2 bg-[#faf5e6] hover:bg-[#f3ead2] hover:-translate-y-0.5 active:scale-[0.96] text-[#7c5d12] border border-[#dec98b] text-xs font-bold rounded-xl shadow-xs transition-all flex items-center gap-1.5 cursor-pointer ml-auto sm:ml-0"
               title="จัดการ, แก้ไข หรือลบสถานะเช็กชื่อ"
             >
               <Settings2 className="w-4 h-4 text-[#9a7418]" />
               <span>จัดการ/แก้ไขสถานะ</span>
-            </motion.button>
+            </button>
           </div>
         </div>
 
@@ -538,14 +544,12 @@ export const AttendanceTab: React.FC = () => {
               } : undefined;
 
               return (
-                <motion.div
+                <div
                   key={student.id}
                   style={statusRowStyle}
-                  animate={isJustUpdated ? { scale: [1, 1.005, 1] } : undefined}
-                  transition={{ duration: 0.22 }}
-                  className={`p-3 sm:px-5 sm:py-3.5 transition-colors duration-300 flex flex-col sm:grid sm:grid-cols-12 items-stretch sm:items-center gap-3 sm:gap-4 ${
+                  className={`p-3 sm:px-5 sm:py-3.5 transition-colors duration-200 flex flex-col sm:grid sm:grid-cols-12 items-stretch sm:items-center gap-3 sm:gap-4 ${
                     isJustUpdated
-                      ? 'ring-2 ring-[#c9a227] shadow-[0_0_16px_rgba(176,136,38,0.22)]'
+                      ? 'ring-2 ring-inset ring-[#c9a227] shadow-[0_0_16px_rgba(176,136,38,0.22)]'
                       : isLocked
                       ? 'bg-[#f6f5f0]'
                       : activeStatusObj
@@ -646,16 +650,16 @@ export const AttendanceTab: React.FC = () => {
                         -
                       </button>
 
-                      <motion.span
-                        animate={isBonusPulsing ? { scale: [1, 1.32, 1] } : undefined}
-                        transition={{ duration: 0.26 }}
-                        className={`min-w-[34px] text-center text-xs sm:text-sm font-black tabular-nums ${
+                      <span
+                        className={`inline-block min-w-[34px] text-center text-xs sm:text-sm font-black tabular-nums transition-transform duration-200 ${
+                          isBonusPulsing ? 'scale-125' : 'scale-100'
+                        } ${
                           bonusScore > 0 ? 'text-emerald-700' : 'text-[#8c9690]'
                         }`}
                         title="คะแนนช่วยพิเศษสะสมในวิชานี้ (แสดงในตารางสรุปคะแนน)"
                       >
                         {bonusScore > 0 ? `+${bonusScore}` : '0'}
-                      </motion.span>
+                      </span>
 
                       <button
                         type="button"
@@ -729,7 +733,7 @@ export const AttendanceTab: React.FC = () => {
                       </select>
                     </div>
                   </div>
-                </motion.div>
+                </div>
               );
             })}
           </div>

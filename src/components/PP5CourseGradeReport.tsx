@@ -323,6 +323,7 @@ export const PP5CourseGradeReport: React.FC = () => {
       const midtermScore = examRec?.midtermScore !== undefined ? examRec.midtermScore : 0;
       const affectiveScore = examRec?.affectiveScore !== undefined ? examRec.affectiveScore : 0;
       const finalScore = examRec?.finalScore !== undefined ? examRec.finalScore : 0;
+      const bonusScore = examRec?.bonusScore !== undefined ? examRec.bonusScore : 0;
 
       // Attendance check
       const attInfo = attendanceStatsMap.get(student.id) || { totalDays: 0, presentDays: 0, pct: 100 };
@@ -331,14 +332,17 @@ export const PP5CourseGradeReport: React.FC = () => {
       // Total Formative = Assignments + Midterm + Affective
       const totalFormative = totalAssignmentScore + midtermScore + affectiveScore;
 
-      // Grand Total = Formative + Final
-      const grandTotalRaw = totalFormative + finalScore;
+      // Grand Total = Formative + Final + Bonus (consistent with GradeSummaryModal)
+      const grandTotalRaw = Number((totalFormative + finalScore + bonusScore).toFixed(2));
 
-      // Percentage out of grandTotalMax
-      const scorePct = grandTotalMax > 0 ? Math.round((grandTotalRaw / grandTotalMax) * 1000) / 10 : 0;
+      // Percentage out of grandTotalMax (capped at 100%)
+      const scorePct =
+        grandTotalMax > 0
+          ? Math.min(100, Math.round((grandTotalRaw / grandTotalMax) * 1000) / 10)
+          : 0;
 
-      // If grandTotalMax is 100, grandTotal100 is grandTotalRaw; otherwise scale to 100
-      const grandTotal100 = grandTotalMax === 100 ? grandTotalRaw : scorePct;
+      // If grandTotalMax is 100, grandTotal100 is grandTotalRaw (capped at 100); otherwise scale to 100
+      const grandTotal100 = Math.min(100, grandTotalMax === 100 ? grandTotalRaw : scorePct);
 
       // Auto Grade calculation (0-4) based on MoE rules
       const gradeResult = calculateMoEGrade(scorePct, isAttendanceEligible);
@@ -349,6 +353,7 @@ export const PP5CourseGradeReport: React.FC = () => {
         totalAssignmentScore,
         midtermScore,
         affectiveScore,
+        bonusScore,
         totalFormative,
         finalScore,
         grandTotalRaw,
@@ -381,9 +386,9 @@ export const PP5CourseGradeReport: React.FC = () => {
       const term = searchTerm.trim().toLowerCase();
       const matchSearch =
         !term ||
-        r.student.name.toLowerCase().includes(term) ||
-        r.student.studentNumber.includes(term) ||
-        (r.student.studentCode && r.student.studentCode.includes(term));
+        (r.student.name && r.student.name.toLowerCase().includes(term)) ||
+        String(r.student.studentNumber || '').toLowerCase().includes(term) ||
+        (r.student.studentCode && String(r.student.studentCode).toLowerCase().includes(term));
 
       if (!matchSearch) return false;
 

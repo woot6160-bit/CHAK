@@ -87,7 +87,9 @@ export const SummaryTab: React.FC = () => {
 
       const totalScore = studentGrades.reduce((sum, g) => sum + (g.score || 0), 0);
       const scorePct = totalMaxScore > 0 ? Math.round((totalScore / totalMaxScore) * 100) : 0;
-      const completedAssignments = studentGrades.filter(g => g.status === 'graded' || g.status === 'submitted').length;
+      const completedAssignments = studentGrades.filter(
+        g => g.status === 'graded' || g.status === 'submitted' || g.status === 'late'
+      ).length;
 
       return {
         student,
@@ -372,7 +374,7 @@ export const SummaryTab: React.FC = () => {
                       {totalScore} <span className="text-[11px] font-normal text-[#6b7770]">/ {totalMaxScore}</span>
                     </td>
                     <td className="py-3.5 px-3 text-center">
-                      {attendancePct >= 80 && totalScore >= totalMaxScore * 0.7 ? (
+                      {attendancePct >= 80 && totalMaxScore > 0 && totalScore >= totalMaxScore * 0.8 ? (
                         <span className="px-2.5 py-1 rounded-xl text-xs font-bold bg-[#faf5e6] text-[#8f6d18] border border-[#dec98b] inline-flex items-center justify-center gap-1">
                           <Star className="w-3 h-3 text-[#b08826]" /> ดีเยี่ยม (เกรด 4)
                         </span>

@@ -278,18 +278,49 @@ export const AttendanceReportPrintModal: React.FC<AttendanceReportPrintModalProp
 
   const handleOpenNewTabPrint = () => {
     try {
-      const htmlContent = generateCleanHtml();
-      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-      const blobUrl = URL.createObjectURL(blob);
-      const printWindow = window.open(blobUrl, '_blank');
+      const htmlContent = generateCleanHtml().replace(/<script[\s\S]*?<\/script>/gi, '');
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.visibility = 'hidden';
+      document.body.appendChild(iframe);
 
-      if (!printWindow) {
-        setPrintStatusNotice('เบราว์เซอร์บล็อกป๊อปอัป กรุณาคลิกปุ่ม "ดาวน์โหลด PDF (.pdf)" แทน');
-      } else {
-        setPrintStatusNotice('เปิดเอกสารในแท็บใหม่แล้ว และจะเปิดหน้าต่างพิมพ์อัตโนมัติ');
+      const cleanup = () => {
+        window.setTimeout(() => {
+          if (iframe.parentNode) {
+            iframe.parentNode.removeChild(iframe);
+          }
+        }, 1000);
+      };
+
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc || !iframe.contentWindow) {
+        cleanup();
+        setPrintStatusNotice('กรุณาคลิกปุ่ม "ดาวน์โหลด PDF (.pdf)" เพื่อบันทึกเอกสาร A4');
+        return;
       }
+
+      doc.open();
+      doc.write(htmlContent);
+      doc.close();
+      setPrintStatusNotice('กำลังเปิดหน้าต่างพิมพ์เอกสาร A4...');
+
+      window.setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } catch {
+          setPrintStatusNotice('กรุณาใช้ปุ่ม "ดาวน์โหลด PDF (.pdf)" เพื่อบันทึกเป็นไฟล์ A4');
+        } finally {
+          cleanup();
+        }
+      }, 250);
     } catch (e) {
-      console.error('Failed to open print window:', e);
+      console.error('Failed to print report:', e);
       setPrintStatusNotice('กรุณาใช้ปุ่ม "ดาวน์โหลด PDF (.pdf)" เพื่อบันทึกเป็นไฟล์ A4');
     }
   };

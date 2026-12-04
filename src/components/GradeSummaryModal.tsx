@@ -817,7 +817,13 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         </div>
 
         {/* MAIN DATA CONTAINER */}
-        <div className="flex-1 min-h-0 overflow-auto p-2 sm:p-3 bg-[#faf9f6]">
+        <div
+          className={`flex-1 min-h-0 p-2 sm:p-3 bg-[#faf9f6] ${
+            classStudents.length > 0 && viewMode === 'table'
+              ? 'overflow-hidden flex flex-col'
+              : 'overflow-auto'
+          }`}
+        >
 
           {classStudents.length === 0 ? (
             <div className="py-16 text-center text-[#5c6860] space-y-3">
@@ -1008,13 +1014,13 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
             </div>
           ) : (
             /* FULL CLASS SCREEN TABLE */
-            <div className="no-print overflow-x-auto rounded-2xl border border-[#e5decb] shadow-sm bg-white">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-[#064e3b] text-white font-bold border-b border-[#064e3b] sticky top-0 z-20">
-                    <th className="py-3 px-3 text-center w-12 border-r border-white/15">เลขที่</th>
-                    <th className="py-3 px-3 w-20 border-r border-white/15">รหัส</th>
-                    <th className="py-3 px-4 min-w-[140px] border-r border-white/15">ชื่อ-นามสกุล</th>
+            <div className="no-print flex-1 min-h-0 overflow-auto rounded-2xl border border-[#e5decb] shadow-sm bg-white">
+              <table className="w-full text-left text-xs border-separate border-spacing-0">
+                <thead className="sticky top-0 z-20 shadow-[0_2px_8px_rgba(6,78,59,0.16)]">
+                  <tr className="bg-[#064e3b] text-white font-bold">
+                    <th className="py-3 px-3 text-center w-12 border-r border-b border-white/15 bg-[#064e3b]">เลขที่</th>
+                    <th className="py-3 px-3 w-20 border-r border-b border-white/15 bg-[#064e3b]">รหัส</th>
+                    <th className="py-3 px-4 min-w-[140px] border-r border-b border-white/15 bg-[#064e3b]">ชื่อ-นามสกุล</th>
 
                     {classAssignments.map((asgn, idx) => (
                       <th
@@ -1074,7 +1080,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                       เกรด
                     </th>
 
-                    <th className="py-3 px-3 text-center min-w-[80px]">
+                    <th className="py-3 px-3 text-center min-w-[80px] border-b border-white/15 bg-[#064e3b]">
                       สถานะ
                     </th>
                   </tr>
@@ -1082,7 +1088,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 <tbody className="divide-y divide-[#efeae0]">
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={12 + classAssignments.length} className="py-12 text-center text-[#6b7770]">
+                      <td colSpan={13 + classAssignments.length} className="py-12 text-center text-[#6b7770]">
                         ไม่พบข้อมูลนักเรียนตามเงื่อนไขที่เลือก
                       </td>
                     </tr>

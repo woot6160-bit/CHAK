@@ -87,6 +87,11 @@ export const AssignmentsTab: React.FC = () => {
     }
   }, [classAssignments, activeAssignmentId]);
 
+  // Reset rank filter when switching classroom or subject so rows are not unexpectedly hidden
+  React.useEffect(() => {
+    setRankFilter('all');
+  }, [selectedClassId, selectedSubjectId]);
+
   const activeAssignment = classAssignments.find(a => a.id === activeAssignmentId);
 
   // Filter students for current class
@@ -260,11 +265,15 @@ export const AssignmentsTab: React.FC = () => {
     if (!activeAssignment) return;
     const currentGrade = assignmentGradesMap.get(studentId);
     const clampedScore = Math.min(Math.max(0, newScore), activeAssignment.maxScore);
+    const nextStatus: SubmissionGrade['status'] =
+      clampedScore > 0
+        ? (currentGrade?.status === 'late' ? 'late' : 'graded')
+        : (currentGrade?.status || 'pending');
     await saveGrade({
       assignmentId: activeAssignment.id,
       studentId,
       score: clampedScore,
-      status: clampedScore > 0 ? 'graded' : (currentGrade?.status || 'pending'),
+      status: nextStatus,
       isAngelCard: currentGrade?.isAngelCard,
       artworkImage: currentGrade?.artworkImage,
       feedback: currentGrade?.feedback,
@@ -317,27 +326,78 @@ export const AssignmentsTab: React.FC = () => {
     });
   };
 
+  // Compress large photos safely under Firestore 1 MiB document limit
+  const compressImageToDataUrl = (file: File, maxDimension = 1200, quality = 0.78): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
+      reader.onload = (event) => {
+        const rawDataUrl = event.target?.result as string;
+        if (!rawDataUrl) {
+          reject(new Error('ไม่พบข้อมูลรูปภาพ'));
+          return;
+        }
+        const img = new Image();
+        img.onerror = () => resolve(rawDataUrl);
+        img.onload = () => {
+          try {
+            let { width, height } = img;
+            if (width > maxDimension || height > maxDimension) {
+              const scale = Math.min(maxDimension / width, maxDimension / height);
+              width = Math.max(1, Math.round(width * scale));
+              height = Math.max(1, Math.round(height * scale));
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(rawDataUrl);
+              return;
+            }
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            const compressed = canvas.toDataURL('image/jpeg', quality);
+            resolve(compressed.length < rawDataUrl.length ? compressed : rawDataUrl);
+          } catch {
+            resolve(rawDataUrl);
+          }
+        };
+        img.src = rawDataUrl;
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
   // Image Upload handler
-  const handleImageUpload = (studentId: string, e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = async (studentId: string, e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset input immediately so the same file can be re-selected if needed
+    e.target.value = '';
     if (!file || !activeAssignment) return;
 
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const base64Url = event.target?.result as string;
+    try {
+      const base64Url = await compressImageToDataUrl(file);
       const currentGrade = assignmentGradesMap.get(studentId);
+      const nextStatus: SubmissionGrade['status'] =
+        currentGrade?.status === 'graded' || currentGrade?.status === 'late'
+          ? currentGrade.status
+          : 'submitted';
       await saveGrade({
         assignmentId: activeAssignment.id,
         studentId,
         score: currentGrade?.score || 0,
-        status: currentGrade?.status === 'graded' ? 'graded' : 'submitted',
+        status: nextStatus,
         isAngelCard: currentGrade?.isAngelCard,
         artworkImage: base64Url,
         feedback: currentGrade?.feedback,
         submittedAt: currentGrade?.submittedAt || new Date().toISOString()
       });
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      console.error('Image upload error:', err);
+      addNotification('อัปโหลดรูปไม่สำเร็จ', 'กรุณาลองเลือกไฟล์รูปภาพใหม่อีกครั้ง', 'error');
+    }
   };
 
   // Download image file

@@ -1,15 +1,14 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useRef } from 'react';
 import {
   collection,
   doc,
   setDoc,
   deleteDoc,
   onSnapshot,
-  query,
   writeBatch,
   deleteField
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, OperationType, handleFirestoreError } from '../firebase';
 import {
   School,
   ClassRoom,
@@ -183,15 +182,32 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'ART_ROLL_LOCAL_DATA_V1';
+const DEMO_SCHOOL_IDS = new Set(['sch-1', 'sch-2']);
+
+interface WorkspaceSettings {
+  defaultSchoolId?: string;
+  defaultClassId?: string;
+  defaultSubjectId?: string;
+  updatedAt?: number;
+}
+
+function sortClassRoomsNaturally(list: ClassRoom[]): ClassRoom[] {
+  return [...list].sort((a, b) => {
+    const byName = (a.name || '').localeCompare(b.name || '', 'th', { numeric: true });
+    if (byName !== 0) return byName;
+    return a.id.localeCompare(b.id);
+  });
+}
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Local state initialized with safe fallback
+  // Initialize from localStorage cache if present; on a fresh device start empty
+  // so it never latches onto hardcoded demo data before live Firestore data arrives.
   const [schools, setSchools] = useState<School[]>(() =>
-    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_schools`, INITIAL_SCHOOLS)
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_schools`, [])
   );
 
   const [classRooms, setClassRooms] = useState<ClassRoom[]>(() =>
-    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_classes`, INITIAL_CLASSES)
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_classes`, [])
   );
 
   const [subjects, setSubjects] = useState<Subject[]>(() =>
@@ -199,7 +215,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const [students, setStudents] = useState<Student[]>(() =>
-    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_students`, INITIAL_STUDENTS)
+    safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_students`, [])
   );
 
   const [statuses, setStatuses] = useState<AttendanceStatusConfig[]>(() =>
@@ -229,9 +245,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [notifications, setNotifications] = useState<NotificationItem[]>(() =>
     safeReadLocalStorage(`${LOCAL_STORAGE_KEY}_notifications`, [])
   );
+  const [workspaceSettings, setWorkspaceSettings] = useState<WorkspaceSettings | null>(null);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isSyncing, setIsSyncing] = useState<boolean>(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   // Selected filters
@@ -242,56 +259,175 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [selectedDate, setSelectedDate] = useState<string>(() => getLocalDateString());
 
-  // Robust synchronized setters for School and Classroom
+  // Tracks whether the user explicitly changed school/class/subject in this browser session
+  const userSelectedManuallyRef = useRef<boolean>(false);
+
+  // Deterministic ordering across all devices: real user schools with students first, demo schools last
+  const orderedClassRooms = useMemo(() => sortClassRoomsNaturally(classRooms), [classRooms]);
+
+  const orderedSchools = useMemo(() => {
+    const studentCountBySchool = new Map<string, number>();
+    students.forEach(st => {
+      studentCountBySchool.set(st.schoolId, (studentCountBySchool.get(st.schoolId) || 0) + 1);
+    });
+    const classCountBySchool = new Map<string, number>();
+    classRooms.forEach(cls => {
+      classCountBySchool.set(cls.schoolId, (classCountBySchool.get(cls.schoolId) || 0) + 1);
+    });
+
+    return [...schools].sort((a, b) => {
+      const aIsDemo = DEMO_SCHOOL_IDS.has(a.id) ? 1 : 0;
+      const bIsDemo = DEMO_SCHOOL_IDS.has(b.id) ? 1 : 0;
+      if (aIsDemo !== bIsDemo) return aIsDemo - bIsDemo;
+
+      const aStudents = studentCountBySchool.get(a.id) || 0;
+      const bStudents = studentCountBySchool.get(b.id) || 0;
+      if (aStudents !== bStudents) return bStudents - aStudents;
+
+      const aClasses = classCountBySchool.get(a.id) || 0;
+      const bClasses = classCountBySchool.get(b.id) || 0;
+      if (aClasses !== bClasses) return bClasses - aClasses;
+
+      return (a.name || '').localeCompare(b.name || '', 'th');
+    });
+  }, [schools, classRooms, students]);
+
+  // Persist shared workspace selection to Firestore so every phone/device opens to the exact same school & classrooms
+  const persistWorkspaceSelection = (patch: Partial<WorkspaceSettings>) => {
+    const payload: WorkspaceSettings = {
+      ...patch,
+      updatedAt: Date.now()
+    };
+    setDoc(
+      doc(db, 'app_settings', 'workspace'),
+      sanitizeForFirestore(payload, true),
+      { merge: true }
+    ).catch((e) => {
+      handleFirestoreError(e, OperationType.WRITE, 'app_settings/workspace', false);
+    });
+  };
+
+  // Robust synchronized setters for School, Classroom, and Subject
   const handleSetSelectedClassId = (classId: string) => {
+    userSelectedManuallyRef.current = true;
     setSelectedClassId(classId);
+    let nextSchoolId = selectedSchoolId;
     if (classId) {
-      const cls = classRooms.find(c => c.id === classId);
+      const cls = orderedClassRooms.find(c => c.id === classId);
       if (cls && cls.schoolId && cls.schoolId !== selectedSchoolId) {
+        nextSchoolId = cls.schoolId;
         setSelectedSchoolId(cls.schoolId);
       }
+    }
+    if (nextSchoolId || classId) {
+      persistWorkspaceSelection({
+        defaultSchoolId: nextSchoolId || undefined,
+        defaultClassId: classId || undefined
+      });
     }
   };
 
   const handleSetSelectedSchoolId = (schoolId: string) => {
+    userSelectedManuallyRef.current = true;
     setSelectedSchoolId(schoolId);
+    let nextClassId = '';
     if (schoolId) {
-      const classesInSchool = classRooms.filter(c => c.schoolId === schoolId);
+      const classesInSchool = orderedClassRooms.filter(c => c.schoolId === schoolId);
       if (classesInSchool.length > 0) {
-        if (!classesInSchool.some(c => c.id === selectedClassId)) {
-          setSelectedClassId(classesInSchool[0].id);
-        }
-      } else {
-        setSelectedClassId('');
+        nextClassId = classesInSchool.some(c => c.id === selectedClassId)
+          ? selectedClassId
+          : classesInSchool[0].id;
       }
+    }
+    setSelectedClassId(nextClassId);
+    if (schoolId) {
+      persistWorkspaceSelection({
+        defaultSchoolId: schoolId,
+        defaultClassId: nextClassId || undefined
+      });
     }
   };
 
-  // Default selection initialization
-  useEffect(() => {
-    if (schools.length > 0 && (!selectedSchoolId || !schools.some(s => s.id === selectedSchoolId))) {
-      setSelectedSchoolId(schools[0].id);
+  const handleSetSelectedSubjectId = (subjectId: string) => {
+    userSelectedManuallyRef.current = true;
+    setSelectedSubjectId(subjectId);
+    if (subjectId) {
+      persistWorkspaceSelection({ defaultSubjectId: subjectId });
     }
-  }, [schools, selectedSchoolId]);
+  };
+
+  // Synchronized default selection initialization across all devices
+  useEffect(() => {
+    if (orderedSchools.length === 0) return;
+
+    if (!userSelectedManuallyRef.current) {
+      const sharedSchoolValid =
+        workspaceSettings?.defaultSchoolId &&
+        orderedSchools.some(s => s.id === workspaceSettings.defaultSchoolId);
+      const preferredSchoolId = sharedSchoolValid
+        ? workspaceSettings!.defaultSchoolId!
+        : orderedSchools[0].id;
+
+      if (selectedSchoolId !== preferredSchoolId) {
+        setSelectedSchoolId(preferredSchoolId);
+      }
+    } else if (!selectedSchoolId || !orderedSchools.some(s => s.id === selectedSchoolId)) {
+      setSelectedSchoolId(orderedSchools[0].id);
+    }
+  }, [orderedSchools, workspaceSettings, selectedSchoolId]);
 
   useEffect(() => {
-    const availableClasses = classRooms.filter(c => c.schoolId === selectedSchoolId);
-    if (availableClasses.length > 0 && (!selectedClassId || !availableClasses.some(c => c.id === selectedClassId))) {
+    if (!selectedSchoolId) return;
+    const availableClasses = orderedClassRooms.filter(c => c.schoolId === selectedSchoolId);
+    if (availableClasses.length === 0) {
+      if (selectedClassId !== '') setSelectedClassId('');
+      return;
+    }
+
+    if (!userSelectedManuallyRef.current) {
+      const sharedClassValid =
+        workspaceSettings?.defaultClassId &&
+        availableClasses.some(c => c.id === workspaceSettings.defaultClassId);
+      const preferredClassId = sharedClassValid
+        ? workspaceSettings!.defaultClassId!
+        : availableClasses[0].id;
+
+      if (selectedClassId !== preferredClassId) {
+        setSelectedClassId(preferredClassId);
+      }
+    } else if (!selectedClassId || !availableClasses.some(c => c.id === selectedClassId)) {
       setSelectedClassId(availableClasses[0].id);
-    } else if (availableClasses.length === 0) {
-      setSelectedClassId('');
     }
-  }, [selectedSchoolId, classRooms, selectedClassId]);
+  }, [selectedSchoolId, orderedClassRooms, workspaceSettings, selectedClassId]);
 
   useEffect(() => {
-    if (subjects.length > 0 && (!selectedSubjectId || !subjects.some(s => s.id === selectedSubjectId))) {
+    if (subjects.length === 0) return;
+    if (
+      !userSelectedManuallyRef.current &&
+      workspaceSettings?.defaultSubjectId &&
+      subjects.some(s => s.id === workspaceSettings.defaultSubjectId)
+    ) {
+      if (selectedSubjectId !== workspaceSettings.defaultSubjectId) {
+        setSelectedSubjectId(workspaceSettings.defaultSubjectId);
+      }
+      return;
+    }
+    if (!selectedSubjectId || !subjects.some(s => s.id === selectedSubjectId)) {
       setSelectedSubjectId(subjects[0].id);
     }
-  }, [subjects, selectedSubjectId]);
+  }, [subjects, workspaceSettings, selectedSubjectId]);
+
+  const safeSetLocalStorage = (key: string, value: unknown) => {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (e) {
+      console.warn(`LocalStorage write skipped for ${key}:`, e);
+    }
+  };
 
   useEffect(() => {
     if (selectedSubjectId) {
-      localStorage.setItem(`${LOCAL_STORAGE_KEY}_selected_subject`, JSON.stringify(selectedSubjectId));
+      safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_selected_subject`, selectedSubjectId);
     }
   }, [selectedSubjectId]);
 
@@ -314,80 +450,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
-  // Sync to LocalStorage for safety fallback
+  // Sync to LocalStorage for offline fallback (only persist non-empty collections)
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_schools`, JSON.stringify(schools));
+    if (schools.length > 0) safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_schools`, schools);
   }, [schools]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_classes`, JSON.stringify(classRooms));
+    if (classRooms.length > 0) safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_classes`, classRooms);
   }, [classRooms]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_subjects`, JSON.stringify(subjects));
+    if (subjects.length > 0) safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_subjects`, subjects);
   }, [subjects]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_students`, JSON.stringify(students));
+    if (students.length > 0) safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_students`, students);
   }, [students]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_statuses`, JSON.stringify(statuses));
+    if (statuses.length > 0) safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_statuses`, statuses);
   }, [statuses]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_records`, JSON.stringify(attendanceRecords));
+    safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_records`, attendanceRecords);
   }, [attendanceRecords]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_assignments`, JSON.stringify(assignments));
+    safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_assignments`, assignments);
   }, [assignments]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_grades`, JSON.stringify(grades));
+    safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_grades`, grades);
   }, [grades]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_exams`, JSON.stringify(examRecords));
+    safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_exams`, examRecords);
   }, [examRecords]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_exam_configs`, JSON.stringify(examConfigs));
+    safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_exam_configs`, examConfigs);
   }, [examConfigs]);
 
   useEffect(() => {
-    localStorage.setItem(`${LOCAL_STORAGE_KEY}_notifications`, JSON.stringify(notifications));
+    safeSetLocalStorage(`${LOCAL_STORAGE_KEY}_notifications`, notifications);
   }, [notifications]);
 
   // Real-time Firestore Listeners
   useEffect(() => {
     setIsSyncing(true);
 
+    const unsubWorkspace = onSnapshot(doc(db, 'app_settings', 'workspace'), (snapshot) => {
+      if (snapshot.exists()) {
+        setWorkspaceSettings(snapshot.data() as WorkspaceSettings);
+      }
+    }, (error) => {
+      handleFirestoreError(error, OperationType.GET, 'app_settings/workspace', false);
+    });
+
     const unsubSchools = onSnapshot(collection(db, 'schools'), (snapshot) => {
       if (!snapshot.empty) {
         const loaded: School[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as School));
         setSchools(loaded);
-      } else {
-        // Seed initial if empty
+      } else if (!snapshot.metadata.fromCache) {
+        // Seed initial only when server confirms collection is truly empty
         INITIAL_SCHOOLS.forEach(s => {
           setDoc(doc(db, 'schools', s.id), sanitizeForFirestore(s));
         });
       }
     }, (error) => {
-      console.warn('Firestore schools offline/listen error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'schools', false);
     });
 
     const unsubClasses = onSnapshot(collection(db, 'classes'), (snapshot) => {
       if (!snapshot.empty) {
         const loaded: ClassRoom[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as ClassRoom));
         setClassRooms(loaded);
-      } else {
+      } else if (!snapshot.metadata.fromCache) {
         INITIAL_CLASSES.forEach(c => {
           setDoc(doc(db, 'classes', c.id), sanitizeForFirestore(c));
         });
       }
     }, (error) => {
-      console.warn('Firestore classes offline/listen error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'classes', false);
     });
 
     const unsubSubjects = onSnapshot(collection(db, 'subjects'), (snapshot) => {
@@ -395,13 +539,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const loaded: Subject[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Subject));
         loaded.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
         setSubjects(loaded);
-      } else {
+      } else if (!snapshot.metadata.fromCache) {
         DEFAULT_SUBJECTS.forEach((subj, idx) => {
           setDoc(doc(db, 'subjects', subj.id), sanitizeForFirestore({ ...subj, createdAt: idx + 1 }));
         });
       }
     }, (error) => {
-      console.warn('Firestore subjects offline/listen error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'subjects', false);
     });
 
     const unsubStudents = onSnapshot(collection(db, 'students'), (snapshot) => {
@@ -410,26 +554,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // Sort students by studentNumber naturally
         loaded.sort((a, b) => (parseInt(a.studentNumber) || 0) - (parseInt(b.studentNumber) || 0));
         setStudents(loaded);
-      } else {
+      } else if (!snapshot.metadata.fromCache) {
         INITIAL_STUDENTS.forEach(st => {
           setDoc(doc(db, 'students', st.id), sanitizeForFirestore(st));
         });
       }
     }, (error) => {
-      console.warn('Firestore students error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'students', false);
     });
 
     const unsubStatuses = onSnapshot(collection(db, 'statuses'), (snapshot) => {
       if (!snapshot.empty) {
         const loaded: AttendanceStatusConfig[] = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as AttendanceStatusConfig));
         setStatuses(loaded);
-      } else {
+      } else if (!snapshot.metadata.fromCache) {
         DEFAULT_STATUSES.forEach(st => {
           setDoc(doc(db, 'statuses', st.id), sanitizeForFirestore(st));
         });
       }
     }, (error) => {
-      console.warn('Firestore statuses error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'statuses', false);
     });
 
     const unsubAttendance = onSnapshot(collection(db, 'attendance'), (snapshot) => {
@@ -437,7 +581,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAttendanceRecords(loaded);
       setLastSyncedAt(Date.now());
     }, (error) => {
-      console.warn('Firestore attendance error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'attendance', false);
     });
 
     const unsubAssignments = onSnapshot(collection(db, 'assignments'), (snapshot) => {
@@ -445,7 +589,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAssignments(loaded);
       setLastSyncedAt(Date.now());
     }, (error) => {
-      console.warn('Firestore assignments error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'assignments', false);
     });
 
     const unsubGrades = onSnapshot(collection(db, 'grades'), (snapshot) => {
@@ -454,7 +598,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setLastSyncedAt(Date.now());
       setIsSyncing(false);
     }, (error) => {
-      console.warn('Firestore grades error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'grades', false);
       setIsSyncing(false);
     });
 
@@ -463,7 +607,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setExamRecords(loaded);
       setLastSyncedAt(Date.now());
     }, (error) => {
-      console.warn('Firestore exam_records error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'exam_records', false);
     });
 
     const unsubExamConfigs = onSnapshot(collection(db, 'exam_configs'), (snapshot) => {
@@ -471,10 +615,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setExamConfigs(loaded);
       setLastSyncedAt(Date.now());
     }, (error) => {
-      console.warn('Firestore exam_configs error:', error);
+      handleFirestoreError(error, OperationType.LIST, 'exam_configs', false);
     });
 
     return () => {
+      unsubWorkspace();
       unsubSchools();
       unsubClasses();
       unsubSubjects();
@@ -689,6 +834,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const commitInBatches = async (
+    ops: Array<{ col: string; id: string; data: Record<string, unknown>; merge?: boolean }>
+  ) => {
+    const CHUNK_SIZE = 450;
+    for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+      const chunk = ops.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const op of chunk) {
+        const ref = doc(db, op.col, op.id);
+        if (op.merge) {
+          batch.set(ref, op.data, { merge: true });
+        } else {
+          batch.set(ref, op.data);
+        }
+      }
+      await batch.commit();
+    }
+  };
+
   const batchAddStudents = async (
     newStudents: Omit<Student, 'id'>[],
     mode: 'skip' | 'replace' | 'duplicate',
@@ -697,7 +861,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let added = 0;
     let skipped = 0;
     let replaced = 0;
-    const batch = writeBatch(db);
+    const batchOps: Array<{ col: string; id: string; data: Record<string, unknown>; merge?: boolean }> = [];
 
     const replacedMap = new Map<string, Student>();
     const createdList: Student[] = [];
@@ -715,24 +879,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           continue;
         } else if (mode === 'replace') {
           replaced++;
-          const ref = doc(db, 'students', match.id);
           const updated = { ...match, ...item };
-          batch.set(ref, sanitizeForFirestore(updated, true), { merge: true });
+          batchOps.push({ col: 'students', id: match.id, data: sanitizeForFirestore(updated, true), merge: true });
           replacedMap.set(match.id, updated);
         } else {
           added++;
           const newId = 'std-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
           const createdStudent: Student = { id: newId, ...item, createdAt: Date.now() };
-          const ref = doc(db, 'students', newId);
-          batch.set(ref, sanitizeForFirestore(createdStudent));
+          batchOps.push({ col: 'students', id: newId, data: sanitizeForFirestore(createdStudent) });
           createdList.push(createdStudent);
         }
       } else {
         added++;
         const newId = 'std-' + Date.now() + '-' + Math.random().toString(36).substring(2, 7);
         const createdStudent: Student = { id: newId, ...item, createdAt: Date.now() };
-        const ref = doc(db, 'students', newId);
-        batch.set(ref, sanitizeForFirestore(createdStudent));
+        batchOps.push({ col: 'students', id: newId, data: sanitizeForFirestore(createdStudent) });
         createdList.push(createdStudent);
       }
     }
@@ -744,7 +905,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addNotification('นำเข้ารายชื่อนักเรียน', `นำเข้าเสร็จสิ้น: เพิ่มใหม่ ${added}, แทนที่ ${replaced}, ข้าม ${skipped} คน`, 'success');
 
     try {
-      await batch.commit();
+      await commitInBatches(batchOps);
     } catch (e) {
       console.error('Batch commit failed:', e);
     }
@@ -829,13 +990,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const batchRecordAttendance = async (records: Omit<AttendanceRecord, 'id'>[]) => {
-    const batch = writeBatch(db);
     const prepared: AttendanceRecord[] = records.map(rec => {
       const id = buildAttendanceDocId(rec.date, rec.studentId, rec.subjectId);
-      const record: AttendanceRecord = { id, ...rec };
-      const ref = doc(db, 'attendance', id);
-      batch.set(ref, sanitizeForFirestore(record, true), { merge: true });
-      return record;
+      return { id, ...rec };
     });
 
     setAttendanceRecords(prev => {
@@ -847,7 +1004,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addNotification('บันทึกเช็กชื่อ', `บันทึกเช็กชื่อทั้งหมด ${records.length} รายการแล้ว`, 'success');
 
     try {
-      await batch.commit();
+      await commitInBatches(
+        prepared.map(record => ({
+          col: 'attendance',
+          id: record.id,
+          data: sanitizeForFirestore(record, true),
+          merge: true
+        }))
+      );
     } catch (e) {
       console.error('Batch attendance commit error:', e);
     }
@@ -983,12 +1147,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addNotification('บันทึกคะแนนสอบ', `บันทึกคะแนนสอบ ${formattedRecords.length} รายการแล้ว`, 'success');
 
     try {
-      const batch = writeBatch(db);
-      formattedRecords.forEach(r => {
-        const ref = doc(db, 'exam_records', r.id);
-        batch.set(ref, sanitizeForFirestore(r, true), { merge: true });
-      });
-      await batch.commit();
+      await commitInBatches(
+        formattedRecords.map(r => ({
+          col: 'exam_records',
+          id: r.id,
+          data: sanitizeForFirestore(r, true),
+          merge: true
+        }))
+      );
     } catch (e) {
       console.error(e);
     }
@@ -1036,8 +1202,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   return (
     <AppContext.Provider
       value={{
-        schools,
-        classRooms,
+        schools: orderedSchools,
+        classRooms: orderedClassRooms,
         subjects,
         students,
         statuses,
@@ -1060,7 +1226,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectedDate,
         setSelectedSchoolId: handleSetSelectedSchoolId,
         setSelectedClassId: handleSetSelectedClassId,
-        setSelectedSubjectId,
+        setSelectedSubjectId: handleSetSelectedSubjectId,
         setSelectedDate,
         addSchool,
         updateSchool,

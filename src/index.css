@@ -19,7 +19,7 @@
     background-color: #ffffff;
     color: #14201b;
     font-family: 'Prompt', 'Sarabun', -apple-system, BlinkMacSystemFont, sans-serif;
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   /* Custom Refined Champagne & Emerald Scrollbars */
@@ -47,14 +47,11 @@
     radial-gradient(circle at 88% 8%, rgba(212, 175, 55, 0.065) 0%, transparent 38%),
     radial-gradient(circle at 12% 88%, rgba(6, 95, 70, 0.05) 0%, transparent 42%),
     linear-gradient(180deg, #ffffff 0%, #fcfbf8 100%);
-  background-attachment: fixed;
 }
 
-/* Refined White Porcelain Card with Champagne Hairline Border */
+/* Refined White Porcelain Card with Champagne Hairline Border (opaque for flicker-free scrolling) */
 .starry-canvas-card, .frosted-card {
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  background: #ffffff;
   border: 1px solid rgba(196, 168, 102, 0.28);
   box-shadow:
     0 10px 30px -12px rgba(20, 32, 27, 0.08),
@@ -73,8 +70,6 @@
 /* Refined Warm Alabaster Sub-panel */
 .frosted-glass-panel {
   background: #faf9f5;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(196, 168, 102, 0.24);
 }
 
@@ -180,17 +175,17 @@
   50% { transform: translateY(-1.5px) rotate(3deg); }
 }
 
-/* Radiant Green +1 Bonus Score Button with Sweeping Light Effect (Angel Card inspired) */
+/* Radiant Green +1 Bonus Score Button with GPU-Composited Sweeping Light Effect */
 .bonus-plus-btn {
   position: relative;
   overflow: hidden;
+  contain: paint;
   background: linear-gradient(135deg, #16a34a 0%, #10b981 45%, #22c55e 100%);
   border: 1px solid rgba(167, 243, 208, 0.85);
   color: #ffffff;
   box-shadow:
     0 3px 12px -2px rgba(16, 185, 129, 0.55),
     inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  animation: bonusAuraPulse 3.2s ease-in-out infinite;
   transition: transform 0.16s cubic-bezier(0.4, 0, 0.2, 1), filter 0.16s ease, box-shadow 0.2s ease;
 }
 
@@ -209,7 +204,8 @@
     rgba(209, 250, 229, 0.35) 72%,
     transparent 100%
   );
-  transform: translateX(-160%) skewX(-24deg);
+  transform: translate3d(-160%, 0, 0) skewX(-24deg);
+  will-change: transform;
   animation: bonusLightGlide 2.8s ease-in-out infinite;
   pointer-events: none;
 }
@@ -229,42 +225,21 @@
 
 @keyframes bonusLightGlide {
   0% {
-    transform: translateX(-160%) skewX(-24deg);
-    opacity: 0.9;
+    transform: translate3d(-160%, 0, 0) skewX(-24deg);
   }
-  44% {
-    transform: translateX(260%) skewX(-24deg);
-    opacity: 0.95;
+  46% {
+    transform: translate3d(260%, 0, 0) skewX(-24deg);
   }
-  52% {
-    transform: translateX(260%) skewX(-24deg);
-    opacity: 0.85;
-  }
-  94% {
-    transform: translateX(-160%) skewX(-24deg);
-    opacity: 0.9;
+  54% {
+    transform: translate3d(260%, 0, 0) skewX(-24deg);
   }
   100% {
-    transform: translateX(-160%) skewX(-24deg);
-    opacity: 0.9;
-  }
-}
-
-@keyframes bonusAuraPulse {
-  0%, 100% {
-    box-shadow:
-      0 3px 11px -2px rgba(16, 185, 129, 0.48),
-      inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  }
-  50% {
-    box-shadow:
-      0 4px 16px -1px rgba(34, 197, 94, 0.7),
-      0 0 8px rgba(110, 231, 183, 0.35),
-      inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    transform: translate3d(-160%, 0, 0) skewX(-24deg);
   }
 }
 
 .bonus-sparkle-twinkle {
+  will-change: transform, opacity;
   animation: bonusSparkleTwinkle 2.2s ease-in-out infinite;
 }
 
@@ -279,13 +254,32 @@
   }
 }
 
+/* Pure-CSS GPU-composited heavenly sheen for Rank S Angel Card */
+.angel-card-sheen {
+  will-change: transform;
+  transform: translate3d(-130%, 0, 0) skewX(-20deg);
+  animation: angelSheenSweep 3.8s ease-in-out infinite;
+}
+
+@keyframes angelSheenSweep {
+  0% {
+    transform: translate3d(-130%, 0, 0) skewX(-20deg);
+  }
+  55% {
+    transform: translate3d(240%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    transform: translate3d(240%, 0, 0) skewX(-20deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .luxury-shimmer::after,
   .accent-ribbon-flow,
   .mascot-bob,
-  .bonus-plus-btn,
   .bonus-plus-btn::before,
-  .bonus-sparkle-twinkle {
+  .bonus-sparkle-twinkle,
+  .angel-card-sheen {
     animation: none !important;
   }
 }

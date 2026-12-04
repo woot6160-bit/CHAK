@@ -18,7 +18,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, setActiveTab })
   ];
 
   return (
-    <nav className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-2xl border-t border-[#e6e0d0] shadow-[0_-6px_24px_-8px_rgba(20,32,27,0.12)] safe-area-bottom">
+    <nav className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#e6e0d0] shadow-[0_-6px_24px_-8px_rgba(20,32,27,0.12)] safe-area-bottom transform-gpu">
       <div className="grid grid-cols-8 gap-0.5 px-0.5 py-1.5">
         {navItems.map((item) => {
           const isActive = activeTab === item.id;

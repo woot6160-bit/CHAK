@@ -128,6 +128,7 @@
         "submittedAt": { "type": "string" },
         "status": { "type": "string" },
         "isAngelCard": { "type": "boolean" },
+        "artworkImage": { "type": "string" },
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "assignmentId", "studentId", "score", "status", "updatedAt"]
@@ -166,6 +167,17 @@
         "updatedAt": { "type": "number" }
       },
       "required": ["id", "classId", "midtermMax", "finalMax", "affectiveMax"]
+    },
+    "WorkspaceSettings": {
+      "title": "WorkspaceSettings",
+      "description": "Shared active school, classroom, and subject selection synced across all devices",
+      "type": "object",
+      "properties": {
+        "defaultSchoolId": { "type": "string" },
+        "defaultClassId": { "type": "string" },
+        "defaultSubjectId": { "type": "string" },
+        "updatedAt": { "type": "number" }
+      }
     }
   },
   "firestore": {
@@ -208,6 +220,10 @@
     "/exam_configs/{configId}": {
       "schema": "ExamConfigRecord",
       "description": "Per-class and per-subject score criteria synced in real time"
+    },
+    "/app_settings/{settingId}": {
+      "schema": "WorkspaceSettings",
+      "description": "Shared workspace defaults so every device opens to the same school and classrooms"
     }
   }
 }

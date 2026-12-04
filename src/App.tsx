@@ -17,7 +17,7 @@ export function AppContent() {
   const [activeTab, setActiveTab] = useState<string>('attendance');
 
   return (
-    <div className="min-h-screen starry-bg text-[#14201b] flex flex-col selection:bg-[#d4af37]/25 selection:text-[#14201b] pb-20 md:pb-8 relative overflow-x-hidden">
+    <div className="min-h-screen starry-bg text-[#14201b] flex flex-col selection:bg-[#d4af37]/25 selection:text-[#14201b] pb-20 md:pb-8 relative overflow-x-clip">
       {/* Ambient Motion Graphics Atelier Backdrop */}
       <AtelierMotionBackdrop />
 
