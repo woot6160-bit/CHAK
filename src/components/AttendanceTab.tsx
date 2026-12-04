@@ -1,6 +1,11 @@
 import React, { useState, useMemo } from 'react';
-import { useApp, DEFAULT_SUBJECT_ID } from '../context/AppContext';
-import { AttendanceRecord, Student } from '../types';
+import {
+  useApp,
+  DEFAULT_SUBJECT_ID,
+  isRecordForSubject,
+  buildSubjectScopedId
+} from '../context/AppContext';
+import { AttendanceRecord, ExamRecord, Student } from '../types';
 import { StatusModal } from './StatusModal';
 import { SubjectModal } from './SubjectModal';
 import { StudentMascotBadges, StudentBadgePickerModal } from './StudentMascotBadges';
@@ -33,6 +38,7 @@ export const AttendanceTab: React.FC = () => {
     students,
     statuses,
     attendanceRecords,
+    examRecords,
     classRooms,
     subjects,
     selectedSchoolId,
@@ -44,6 +50,7 @@ export const AttendanceTab: React.FC = () => {
     setSelectedDate,
     recordAttendance,
     batchRecordAttendance,
+    saveExamRecord,
     updateStudent,
     addNotification
   } = useApp();
@@ -53,6 +60,7 @@ export const AttendanceTab: React.FC = () => {
   const [showSubjectModal, setShowSubjectModal] = useState(false);
   const [badgePickerStudent, setBadgePickerStudent] = useState<Student | null>(null);
   const [justUpdatedStudentId, setJustUpdatedStudentId] = useState<string | null>(null);
+  const [bonusPulseStudentId, setBonusPulseStudentId] = useState<string | null>(null);
 
   // Current classroom & subject details
   const currentClass = useMemo(() => {
@@ -112,6 +120,49 @@ export const AttendanceTab: React.FC = () => {
       });
     return map;
   }, [attendanceRecords, selectedDate, selectedClassId, currentSubject, selectedSubjectId, subjects]);
+
+  // Map student exam/bonus records for current classroom & subject (synced with GradeSummaryModal)
+  const activeSubjectId = currentSubject?.id || selectedSubjectId;
+  const examRecordMap = useMemo(() => {
+    const map = new Map<string, ExamRecord>();
+    if (!selectedClassId) return map;
+    examRecords
+      .filter(r => r.classId === selectedClassId && isRecordForSubject(r.subjectId, activeSubjectId, subjects))
+      .forEach(r => {
+        map.set(r.studentId, r);
+      });
+    return map;
+  }, [examRecords, selectedClassId, activeSubjectId, subjects]);
+
+  // Add/subtract คะแนนช่วยพิเศษ (+1 / -1) right from Attendance roll call
+  const handleAdjustBonusScore = async (student: Student, delta: number) => {
+    if (!selectedClassId) return;
+    const existing = examRecordMap.get(student.id);
+    const currentBonus = existing?.bonusScore ?? 0;
+    const nextBonus = Math.max(0, Number((currentBonus + delta).toFixed(2)));
+    if (nextBonus === currentBonus) return;
+
+    playCheckTick();
+    if (delta > 0) {
+      setBonusPulseStudentId(student.id);
+      setTimeout(() => {
+        setBonusPulseStudentId(prev => (prev === student.id ? null : prev));
+      }, 450);
+    }
+
+    await saveExamRecord({
+      id: buildSubjectScopedId('exam', selectedClassId, student.id, activeSubjectId),
+      studentId: student.id,
+      classId: selectedClassId,
+      schoolId: currentClass?.schoolId || selectedSchoolId,
+      subjectId: activeSubjectId,
+      subjectName: currentSubjectLabel,
+      midtermScore: existing?.midtermScore ?? 0,
+      finalScore: existing?.finalScore ?? 0,
+      affectiveScore: existing?.affectiveScore ?? 0,
+      bonusScore: nextBonus
+    });
+  };
 
   // Calculate quick stats for selected date
   const attendanceStats = useMemo(() => {
@@ -464,8 +515,9 @@ export const AttendanceTab: React.FC = () => {
           {/* Header Bar for List */}
           <div className="hidden sm:grid sm:grid-cols-12 gap-4 px-5 py-3 bg-[#faf8f3] border-b border-[#e8e1d1] text-xs font-bold text-[#7c5d12] tracking-wide">
             <div className="sm:col-span-1 text-center">เลขที่</div>
-            <div className="sm:col-span-7">ชื่อ - นามสกุล นักเรียน &amp; ตัวแทนโรงเรียน</div>
-            <div className="sm:col-span-4 text-center">สถานะการเช็กชื่อ</div>
+            <div className="sm:col-span-5">ชื่อ - นามสกุล นักเรียน &amp; ตัวแทนโรงเรียน</div>
+            <div className="sm:col-span-3 text-center">คะแนนช่วยพิเศษ</div>
+            <div className="sm:col-span-3 text-center">สถานะการเช็กชื่อ</div>
           </div>
 
           <div className="divide-y divide-[#efeae0]">
@@ -476,6 +528,8 @@ export const AttendanceTab: React.FC = () => {
               const activeStatusObj = statuses.find(s => s.code === currentStatus);
               const isJustUpdated = justUpdatedStudentId === student.id;
               const hasRepBadges = (student.representativeBadges?.length || 0) > 0;
+              const bonusScore = examRecordMap.get(student.id)?.bonusScore ?? 0;
+              const isBonusPulsing = bonusPulseStudentId === student.id;
 
               // Full-row color highlight matching selected status on crisp white canvas
               const statusRowStyle = activeStatusObj ? {
@@ -509,7 +563,7 @@ export const AttendanceTab: React.FC = () => {
                   </div>
 
                   {/* Column 2: Full Name, School Mascot / Representative Badges & Quick Actions */}
-                  <div className="sm:col-span-7 min-w-0 flex items-center justify-between gap-2">
+                  <div className="sm:col-span-5 min-w-0 flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-sm text-[#111827] leading-tight break-words">
@@ -576,8 +630,54 @@ export const AttendanceTab: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Column 3: Compact Unified Status Selector */}
-                  <div className="sm:col-span-4 flex items-center justify-end sm:justify-center">
+                  {/* Column 3: Quick Bonus Score (+1 คะแนนช่วยพิเศษ) */}
+                  <div className="sm:col-span-3 flex items-center justify-between sm:justify-center gap-2">
+                    <span className="sm:hidden text-[11px] font-bold text-emerald-700">
+                      คะแนนช่วยพิเศษ:
+                    </span>
+                    <div className="inline-flex items-center gap-1.5 bg-white/95 border border-emerald-200/90 rounded-xl px-1.5 py-1 shadow-xs">
+                      <button
+                        type="button"
+                        disabled={bonusScore <= 0}
+                        onClick={() => handleAdjustBonusScore(student, -1)}
+                        title="ลดคะแนนช่วยพิเศษ -1"
+                        className="w-6 h-7 rounded-lg bg-[#faf9f5] hover:bg-rose-50 text-[#6b7770] hover:text-rose-600 border border-[#e5dfd0] text-xs font-bold transition-all cursor-pointer active:scale-90 disabled:opacity-35 disabled:cursor-not-allowed select-none"
+                      >
+                        -
+                      </button>
+
+                      <motion.span
+                        animate={isBonusPulsing ? { scale: [1, 1.32, 1] } : undefined}
+                        transition={{ duration: 0.26 }}
+                        className={`min-w-[34px] text-center text-xs sm:text-sm font-black tabular-nums ${
+                          bonusScore > 0 ? 'text-emerald-700' : 'text-[#8c9690]'
+                        }`}
+                        title="คะแนนช่วยพิเศษสะสมในวิชานี้ (แสดงในตารางสรุปคะแนน)"
+                      >
+                        {bonusScore > 0 ? `+${bonusScore}` : '0'}
+                      </motion.span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleAdjustBonusScore(student, 1)}
+                        title="กด 1 ครั้ง บวกคะแนนช่วยพิเศษ +1 (ส่งเข้าตารางสรุปคะแนนอัตโนมัติ)"
+                        className="bonus-plus-btn inline-flex items-center gap-1 h-7 px-2.5 rounded-lg text-xs font-extrabold tabular-nums cursor-pointer select-none"
+                      >
+                        <svg
+                          viewBox="0 0 16 16"
+                          fill="currentColor"
+                          className="w-3 h-3 text-[#fef08a] bonus-sparkle-twinkle relative z-10 shrink-0"
+                          aria-hidden="true"
+                        >
+                          <path d="M8 0.8L9.6 5.4L14.2 7L9.6 8.6L8 13.2L6.4 8.6L1.8 7L6.4 5.4L8 0.8Z" />
+                        </svg>
+                        <span className="relative z-10 leading-none">+1</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Column 4: Compact Unified Status Selector */}
+                  <div className="sm:col-span-3 flex items-center justify-end sm:justify-center">
                     <div className="relative w-full max-w-[200px] sm:max-w-none">
                       <div
                         className={`w-full px-3.5 py-2 rounded-xl text-xs font-bold border transition-all flex items-center justify-between gap-2 shadow-xs ${

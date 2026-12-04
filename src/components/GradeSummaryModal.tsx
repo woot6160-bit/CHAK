@@ -240,9 +240,10 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
       const midtermScore = examRecord?.midtermScore ?? 0;
       const finalScore = examRecord?.finalScore ?? 0;
       const affectiveScore = examRecord?.affectiveScore ?? 0;
+      const bonusScore = examRecord?.bonusScore ?? 0;
 
-      const grandTotalScore = totalAssignmentScore + midtermScore + finalScore + affectiveScore;
-      const percentage = grandTotalMax > 0 ? (grandTotalScore / grandTotalMax) * 100 : 0;
+      const grandTotalScore = totalAssignmentScore + midtermScore + finalScore + affectiveScore + bonusScore;
+      const percentage = grandTotalMax > 0 ? Math.min(100, (grandTotalScore / grandTotalMax) * 100) : 0;
 
       // Grade calculation based on standard Thai 8-level scale
       let grade = '0';
@@ -284,6 +285,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         midtermScore,
         finalScore,
         affectiveScore,
+        bonusScore,
         grandTotalScore,
         percentage,
         grade,
@@ -349,17 +351,18 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         subjectName: currentSubjectLabel,
         midtermScore: existing?.midtermScore ?? 0,
         finalScore: existing?.finalScore ?? 0,
-        affectiveScore: score
+        affectiveScore: score,
+        bonusScore: existing?.bonusScore ?? 0
       };
     });
     await batchSaveExamRecords(records);
     addNotification('บันทึกจิตพิสัย', `กรอกคะแนนจิตพิสัยเต็ม ${score} ให้กับนักเรียนทุกคนสำเร็จ`, 'success');
   };
 
-  // Handle single exam score edit
+  // Handle single exam or bonus score edit
   const handleExamScoreChange = async (
     studentId: string,
-    field: 'midtermScore' | 'finalScore' | 'affectiveScore',
+    field: 'midtermScore' | 'finalScore' | 'affectiveScore' | 'bonusScore',
     val: number
   ) => {
     const existing = examMap.get(studentId);
@@ -373,6 +376,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
       midtermScore: existing?.midtermScore ?? 0,
       finalScore: existing?.finalScore ?? 0,
       affectiveScore: existing?.affectiveScore ?? 0,
+      bonusScore: existing?.bonusScore ?? 0,
       [field]: val
     };
     await saveExamRecord(record);
@@ -403,6 +407,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
       rowObj[`สอบกลางภาค (${midtermMax})`] = r.midtermScore;
       rowObj[`สอบปลายภาค (${finalMax})`] = r.finalScore;
       rowObj[`จิตพิสัย (${affectiveMax})`] = r.affectiveScore;
+      rowObj['คะแนนช่วยพิเศษ'] = r.bonusScore;
       rowObj[`คะแนนรวมสุทธิ (${grandTotalMax})`] = r.grandTotalScore;
       rowObj['ร้อยละ (%)'] = `${r.percentage.toFixed(1)}%`;
       rowObj['เกรด'] = r.grade;
@@ -909,6 +914,31 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                       </div>
                     </div>
 
+                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-emerald-50/75 border border-emerald-200 mb-2 text-xs tabular-nums">
+                      <span className="text-emerald-800 font-semibold">คะแนนช่วยพิเศษ:</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-extrabold text-emerald-700">
+                          {row.bonusScore > 0 ? `+${row.bonusScore}` : '0'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleExamScoreChange(row.student.id, 'bonusScore', Number((row.bonusScore + 1).toFixed(2)))}
+                          className="bonus-plus-btn inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-[11px] font-extrabold cursor-pointer select-none"
+                          title="เพิ่มคะแนนช่วยพิเศษ +1"
+                        >
+                          <svg
+                            viewBox="0 0 16 16"
+                            fill="currentColor"
+                            className="w-2.5 h-2.5 text-[#fef08a] bonus-sparkle-twinkle relative z-10 shrink-0"
+                            aria-hidden="true"
+                          >
+                            <path d="M8 0.8L9.6 5.4L14.2 7L9.6 8.6L8 13.2L6.4 8.6L1.8 7L6.4 5.4L8 0.8Z" />
+                          </svg>
+                          <span className="relative z-10 leading-none">+1</span>
+                        </button>
+                      </div>
+                    </div>
+
                     <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#faf5e6] border border-[#e6d7ad] mb-3 text-xs tabular-nums">
                       <span className="text-[#5c6860] font-medium">คะแนนรวมสุทธิ:</span>
                       <span className="font-black text-[#0f291e] text-sm">
@@ -1026,6 +1056,11 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                       <div className="text-[10px] text-teal-200">(เต็ม {affectiveMax})</div>
                     </th>
 
+                    <th className="py-3 px-2.5 text-center min-w-[138px] border-r border-white/15 bg-[#15803d] text-white">
+                      <div>คะแนนช่วยพิเศษ</div>
+                      <div className="text-[10px] text-emerald-100">(กด +1 เพิ่มทันที)</div>
+                    </th>
+
                     <th className="py-3 px-3 text-center min-w-[85px] border-r border-white/15 bg-[#8f6d18] text-white">
                       <div>รวมสุทธิ</div>
                       <div className="text-[10px] text-amber-100">(เต็ม {grandTotalMax})</div>
@@ -1047,7 +1082,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                 <tbody className="divide-y divide-[#efeae0]">
                   {filteredRows.length === 0 ? (
                     <tr>
-                      <td colSpan={11 + classAssignments.length} className="py-12 text-center text-[#6b7770]">
+                      <td colSpan={12 + classAssignments.length} className="py-12 text-center text-[#6b7770]">
                         ไม่พบข้อมูลนักเรียนตามเงื่อนไขที่เลือก
                       </td>
                     </tr>
@@ -1159,6 +1194,52 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                           />
                         </td>
 
+                        {/* BONUS: คะแนนช่วยพิเศษ (+1 Quick Button & Editable Input) */}
+                        <td className="py-1.5 px-2 text-center border-r border-[#efeae0] bg-emerald-50/35">
+                          <div className="inline-flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              disabled={row.bonusScore <= 0}
+                              onClick={() => {
+                                const next = Math.max(0, Number((row.bonusScore - 1).toFixed(2)));
+                                handleExamScoreChange(row.student.id, 'bonusScore', next);
+                              }}
+                              title="ลดคะแนนช่วยพิเศษ -1"
+                              className="w-6 h-7 rounded-lg bg-white hover:bg-rose-50 text-[#6b7770] hover:text-rose-600 border border-emerald-200/80 text-xs font-bold transition-all cursor-pointer active:scale-90 disabled:opacity-35 disabled:cursor-not-allowed select-none"
+                            >
+                              -
+                            </button>
+                            <ScoreInput
+                              value={row.bonusScore}
+                              min={0}
+                              max={100}
+                              blankWhenZero={true}
+                              placeholder="0"
+                              onChange={(val) => handleExamScoreChange(row.student.id, 'bonusScore', val)}
+                              className="w-12 text-center bg-white border border-emerald-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-400/25 rounded-lg py-1 text-xs font-extrabold text-emerald-800 outline-none placeholder:text-[#9fb3a8]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = Number((row.bonusScore + 1).toFixed(2));
+                                handleExamScoreChange(row.student.id, 'bonusScore', next);
+                              }}
+                              title="กด 1 ครั้ง เพิ่มคะแนนช่วยพิเศษ +1"
+                              className="bonus-plus-btn inline-flex items-center gap-0.5 h-7 px-2 rounded-lg text-xs font-extrabold tabular-nums cursor-pointer select-none"
+                            >
+                              <svg
+                                viewBox="0 0 16 16"
+                                fill="currentColor"
+                                className="w-2.5 h-2.5 text-[#fef08a] bonus-sparkle-twinkle relative z-10 shrink-0"
+                                aria-hidden="true"
+                              >
+                                <path d="M8 0.8L9.6 5.4L14.2 7L9.6 8.6L8 13.2L6.4 8.6L1.8 7L6.4 5.4L8 0.8Z" />
+                              </svg>
+                              <span className="relative z-10 leading-none">+1</span>
+                            </button>
+                          </div>
+                        </td>
+
                         {/* คะแนนรวมสุทธิ */}
                         <td className="py-2.5 px-3 text-center font-black text-[#8f6d18] text-sm border-r border-[#efeae0] bg-[#faf5e6] tabular-nums">
                           {row.grandTotalScore}
@@ -1233,6 +1314,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                     <th className="py-1.5 px-1 border border-gray-400 text-center">กลางภาค ({midtermMax})</th>
                     <th className="py-1.5 px-1 border border-gray-400 text-center">ปลายภาค ({finalMax})</th>
                     <th className="py-1.5 px-1 border border-gray-400 text-center">จิตพิสัย ({affectiveMax})</th>
+                    <th className="py-1.5 px-1 border border-gray-400 text-center">ช่วยพิเศษ</th>
                     <th className="py-1.5 px-1.5 border border-gray-400 text-center font-black">รวม ({grandTotalMax})</th>
                     <th className="py-1.5 px-1 border border-gray-400 text-center">%</th>
                     <th className="py-1.5 px-1 border border-gray-400 text-center font-black">เกรด</th>
@@ -1254,6 +1336,9 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
                       <td className="py-1 px-1 border border-gray-300 text-center">{r.midtermScore}</td>
                       <td className="py-1 px-1 border border-gray-300 text-center">{r.finalScore}</td>
                       <td className="py-1 px-1 border border-gray-300 text-center">{r.affectiveScore}</td>
+                      <td className="py-1 px-1 border border-gray-300 text-center font-semibold">
+                        {r.bonusScore > 0 ? `+${r.bonusScore}` : '-'}
+                      </td>
                       <td className="py-1 px-1.5 border border-gray-300 text-center font-black text-black">{r.grandTotalScore}</td>
                       <td className="py-1 px-1 border border-gray-300 text-center">{r.percentage.toFixed(0)}%</td>
                       <td className="py-1 px-1 border border-gray-300 text-center font-bold">{r.grade}</td>
@@ -1285,7 +1370,7 @@ export const GradeSummaryModal: React.FC<GradeSummaryModalProps> = ({ isOpen, on
         {/* FOOTER (Hidden on Print) */}
         <div className="no-print px-3 sm:px-4 py-2 border-t border-[#e8e1d1] bg-[#faf8f3] flex items-center justify-between gap-2 shrink-0">
           <div className="text-[11px] sm:text-xs text-[#5c6860] flex items-center gap-1.5 truncate">
-            <span>💡 กรอกคะแนนสอบกลางภาค/ปลายภาค/จิตพิสัยในตารางได้โดยตรง ระบบจะคำนวณเกรดและบันทึกอัตโนมัติ</span>
+            <span>💡 กรอกคะแนนสอบ จิตพิสัย หรือกด +1 เพิ่มคะแนนช่วยพิเศษในตารางได้โดยตรง ระบบจะคำนวณเกรดและบันทึกอัตโนมัติ</span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">

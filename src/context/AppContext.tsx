@@ -932,6 +932,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if ('midtermScore' in recordData) payload.midtermScore = recordData.midtermScore;
     if ('finalScore' in recordData) payload.finalScore = recordData.finalScore;
     if ('affectiveScore' in recordData) payload.affectiveScore = recordData.affectiveScore;
+    if ('bonusScore' in recordData) payload.bonusScore = recordData.bonusScore;
     if ('note' in recordData) payload.note = recordData.note;
 
     setExamRecords(prev => {
@@ -964,6 +965,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       midtermScore: r.midtermScore,
       finalScore: r.finalScore,
       affectiveScore: r.affectiveScore,
+      bonusScore: r.bonusScore,
       note: r.note,
       updatedAt: Date.now()
     }));

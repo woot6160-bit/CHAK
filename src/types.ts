@@ -107,6 +107,7 @@ export interface ExamRecord {
   midtermScore?: number; // คะแนนสอบกลางภาค
   finalScore?: number;   // คะแนนสอบปลายภาค
   affectiveScore?: number; // จิตพิสัย / คุณลักษณะ
+  bonusScore?: number; // คะแนนช่วยพิเศษ
   note?: string;
   updatedAt?: number;
 }

@@ -146,6 +146,7 @@
         "midtermScore": { "type": "number" },
         "finalScore": { "type": "number" },
         "affectiveScore": { "type": "number" },
+        "bonusScore": { "type": "number" },
         "note": { "type": "string" },
         "updatedAt": { "type": "number" }
       },
